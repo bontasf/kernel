@@ -337,7 +337,7 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemVirtualMemoryDestroySpace(IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
+STATUS API SystemVirtualMemoryDestroySpace(IN OUT VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
     return E_NOT_OK;
 }
