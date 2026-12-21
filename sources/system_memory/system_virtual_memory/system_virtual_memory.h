@@ -21,23 +21,9 @@
 #define _SYSTEM_VIRTUAL_MEMORY_H_
 
 #include "platform_types.h"
-#include "system_memory_types.h"
-
-#define SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE       (1ULL << 0)
-#define SYSTEM_VIRTUAL_MEMORY_FLAG_EXEC             (1ULL << 2)
-#define SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED   (1ULL << 3)
+#include "system_paging.h"
 
 typedef struct _VIRTUAL_MEMORY_SPACE VIRTUAL_MEMORY_SPACE;
-
-typedef enum _MEMORY_CACHE_TYPE
-{
-    MemoryCacheUncacheable,
-    MemoryCacheWriteCombining,
-    MemoryCacheWriteThrough,
-    MemoryCacheWriteBack,
-    MemoryCacheWriteProtected,
-    MemoryCacheUncacheableMinus
-} MEMORY_CACHE_TYPE;
 
 STATUS API SystemVirtualMemoryInit(IN SYSTEM_MEMORY *SystemMemory);
 
