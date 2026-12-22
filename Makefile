@@ -23,8 +23,8 @@ COMPILER ?= llvm
 include toolchain/$(COMPILER).mk
 
 INCLUDE_DIRS = -Isources/kernel_arguments \
-			   -Isources/kernel_image \
 			   -Isources/system_memory/system_memory_bootstrap/system_memory_bootstrap_allocator \
+			   -Isources/system_memory/system_memory_bootstrap/system_memory_bootstrap_relocator \
           	   -Isources/system_memory/system_memory_bootstrap \
 			   -Isources/system_memory/system_paging \
 			   -Isources/system_memory/system_physical_memory \
@@ -58,6 +58,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 
 SOURCES = sources/kernel.c \
           sources/system_memory/system_memory_bootstrap/system_memory_bootstrap_allocator/system_memory_bootstrap_allocator.c \
+          sources/system_memory/system_memory_bootstrap/system_memory_bootstrap_relocator/system_memory_bootstrap_relocator.c \
           sources/system_memory/system_memory_bootstrap/system_memory_bootstrap_setup.c \
 		  sources/system_memory/system_paging/system_paging.c \
           sources/system_memory/system_physical_memory/system_physical_memory.c \

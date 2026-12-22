@@ -17,8 +17,8 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef _KERNEL_IMAGE_H_
-#define _KERNEL_IMAGE_H_
+#ifndef _SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_H_
+#define _SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_H_
 
 /***************************************************************************************************
  *  INCLUDES
@@ -27,22 +27,9 @@
 #include "platform_types.h"
 
 /***************************************************************************************************
- *  PUBLIC VARIABLES
+ *  PUBLIC FUNCTIONS
  **************************************************************************************************/
 
-extern CONST UINT8 KernelImageStart[];
-extern CONST UINT8 KernelImageEnd[];
+STATUS API SystemMemoryBootstrapRelocatorApply(IN VIRTUAL_ADDRESS KernelBaseAddress);
 
-extern CONST UINT8 KernelImageTextStart[];
-extern CONST UINT8 KernelImageTextEnd[];
-
-extern CONST UINT8 KernelImageReadOnlyDataStart[];
-extern CONST UINT8 KernelImageReadOnlyDataEnd[];
-
-extern CONST UINT8 KernelImageRelocatedReadOnlyDataStart[];
-extern CONST UINT8 KernelImageRelocatedReadOnlyDataEnd[];
-
-extern CONST UINT8 KernelImageDataStart[];
-extern CONST UINT8 KernelImageDataEnd[];
-
-#endif /* _KERNEL_IMAGE_H_ */
+#endif /* _SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_H_ */

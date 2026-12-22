@@ -53,6 +53,8 @@ SECTIONS
     .gnu.version_d : { *(.gnu.version_d) } :read_only_data
     .gnu.version_r : { *(.gnu.version_r) } :read_only_data
     .rela.dyn : { *(.rela.*) } :read_only_data
+    KernelImageRelocationsStart = ADDR(.rela.dyn);
+    KernelImageRelocationsEnd = ADDR(.rela.dyn) + SIZEOF(.rela.dyn);
     . = ALIGN(4096);
     KernelImageReadOnlyDataEnd = .;
 

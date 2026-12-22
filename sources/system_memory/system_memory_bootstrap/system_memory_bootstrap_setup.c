@@ -26,6 +26,7 @@
 #include "system_paging.h"
 #include "msr.h"
 #include "system_memory_bootstrap_allocator.h"
+#include "system_memory_bootstrap_relocator.h"
 #include "utils.h"
 #include "system_log.h"
 
@@ -261,6 +262,13 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
         goto Cleanup;
     }
     LOG_INFO(u"Kernel Base Address: %x", KernelPhysicalAddress);
+
+    Status = SystemMemoryBootstrapRelocatorApply(BootstrapInformation->KernelBaseAddress);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
     SystemMemoryBootstrapSetupJumpToHigherHalf(BootstrapInformation, KernelPhysicalAddress);
 
 Cleanup:
