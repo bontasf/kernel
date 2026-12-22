@@ -21,6 +21,7 @@ CFLAGS = \
 	-std=c17 \
 	-fPIE \
 	-MMD \
+	-MP \
 	-Wall \
 	-Wextra \
 	-Wpedantic \
