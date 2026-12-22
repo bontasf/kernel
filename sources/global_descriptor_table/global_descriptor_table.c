@@ -68,19 +68,18 @@ STATUS API GlobalDescriptorTableInit(IN CONST GDT_ENTRY *Entries, IN UINT64 Numb
 static VOID NAKED ReloadSegments(VOID)
 {
     ASM(
-        ".intel_syntax noprefix\n"
-        "push 0x08\n"
-        "lea rax, [rip + .ReloadCS]\n"
-        "push rax\n"
-        "retfq\n"
+        "pushq $0x08\n"
+        "leaq .ReloadCS(%rip), %rax\n"
+        "pushq %rax\n"
+        "lretq\n"
         ".ReloadCS:\n"
-        "mov ax, 0x10\n"
-        "mov ds, ax\n"
-        "mov es, ax\n"
-        "mov fs, ax\n"
-        "mov gs, ax\n"
-        "mov ss, ax\n"
-        "ret");
+        "movw $0x10, %ax\n"
+        "movw %ax, %ds\n"
+        "movw %ax, %es\n"
+        "movw %ax, %fs\n"
+        "movw %ax, %gs\n"
+        "movw %ax, %ss\n"
+        "ret\n");
 }
 
 static STATUS API SetSegmentDescriptor(IN CONST GDT_ENTRY *Entry, OUT SEGMENT_DESCRIPTOR *SegmentDescriptor)

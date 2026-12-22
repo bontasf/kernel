@@ -21,7 +21,5 @@
 
 VOID NAKED SystemCallDispatcher(VOID)
 {
-    ASM(
-        ".intel_syntax noprefix\n"
-        "iretq\n");
+    ASM("iretq\n");
 }
