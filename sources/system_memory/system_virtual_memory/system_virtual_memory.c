@@ -28,10 +28,6 @@
 #define MODULE_TAG u"SYSTEM_VIRTUAL_MEMORY"
 
 #define HIGHER_HALF_DIRECT_MAP_VIRTUAL_BASE_ADDRESS     (0xFFFF800000000000ULL)
-#define HIGHER_HALF_KERNEL_IMAGE                        (0xFFFFFFFF80000000ULL)
-#define HIGHER_HALF_KERNEL_STACK                        (0xFFFFFFFFFFFFF000ULL)
-#define HIGHER_HALF_KERNEL_STACK_SIZE                   (16 * 1024)
-#define HIGHER_HALF_KERNEL_STACK_BASE                   (HIGHER_HALF_KERNEL_STACK - HIGHER_HALF_KERNEL_STACK_SIZE)
 
 #define SLOT_PER_SLAB (126ULL)
 
@@ -39,8 +35,8 @@ typedef struct _VIRTUAL_MEMORY_SPACE
 {
     UINT64 PageMapLevel4PhysicalAddress;
     UINT64 PageMapLevel4VirtualAddress;
-    UINT64 Flags;
-    UINT32 ReferenceCount;
+    UINT64 Reserved0;
+    UINT64 Reserved1;
 } VIRTUAL_MEMORY_SPACE;
 
 typedef struct _VIRTUAL_MEMORY_SPACE_SLAB VIRTUAL_MEMORY_SPACE_SLAB;
@@ -58,32 +54,53 @@ typedef struct _VIRTUAL_MEMORY_SPACE_SLAB
 
 COMPILE_ASSERT(sizeof(VIRTUAL_MEMORY_SPACE_SLAB) == 4096, VIRTUAL_MEMORY_SLAB_SIZE_IS_4096);
 
-VIRTUAL_MEMORY_SPACE KernelMemorySpace =
+static VIRTUAL_MEMORY_SPACE KernelMemorySpace =
 {
     .PageMapLevel4PhysicalAddress = 0,
-    .PageMapLevel4VirtualAddress = 0,
-    .ReferenceCount = 0,
-    .Flags = 0
+    .PageMapLevel4VirtualAddress = 0
 };
 
 static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
 
 static VOID API InitVirtualMemorySpaceSlab(IN OUT VIRTUAL_MEMORY_SPACE_SLAB* Slab);
 
-static BOOLEAN API IsUserspaceAddress(CONST UINT64 VirtualAddress);
+static VIRTUAL_MEMORY_SPACE_SLAB *VirtualMemorySpaceSlab = NULL_PTR;
 
-static VIRTUAL_MEMORY_SPACE_SLAB *VirtualMemorySpaceSlab;
-
-STATUS API SystemVirtualMemoryInit(IN SYSTEM_MEMORY *SystemMemory)
+STATUS API SystemVirtualMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
     STATUS Status = E_OK;
 
-    if (NULL_PTR == SystemMemory)
+    if (NULL_PTR == BootstrapInformation)
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
+    VirtualMemorySpaceSlab = NULL_PTR;
+    KernelMemorySpace.PageMapLevel4PhysicalAddress = BootstrapInformation->PageMapLevel4PhysicalAddress;
+    KernelMemorySpace.PageMapLevel4VirtualAddress = PhysicalToVirtual(BootstrapInformation->PageMapLevel4PhysicalAddress);
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemVirtualMemoryGetKernelSpace(OUT VIRTUAL_MEMORY_SPACE **KernelSpace)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == KernelSpace)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *KernelSpace)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    *KernelSpace = &KernelMemorySpace;
 Cleanup:
     return Status;
 }
@@ -118,7 +135,7 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemo
             goto Cleanup;
         }
 
-        AllocateSlab = (VIRTUAL_MEMORY_SPACE_SLAB *)(HIGHER_HALF_DIRECT_MAP_VIRTUAL_BASE_ADDRESS + PhysicalAddress);
+        AllocateSlab = (VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
         InitVirtualMemorySpaceSlab(AllocateSlab);
         VirtualMemorySpaceSlab = AllocateSlab;
     }
@@ -137,7 +154,7 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemo
             goto Cleanup;
         }
 
-        AllocateSlab = (VIRTUAL_MEMORY_SPACE_SLAB *)(HIGHER_HALF_DIRECT_MAP_VIRTUAL_BASE_ADDRESS + PhysicalAddress);
+        AllocateSlab = (VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
         InitVirtualMemorySpaceSlab(AllocateSlab);
         AllocateSlab->Previous = Slab;
         Slab->Next = AllocateSlab;
@@ -205,73 +222,18 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemVirtualMemoryGetCurrentSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
-{
-    return E_NOT_OK;
-}
-
-STATUS API SystemVirtualMemoryMapPages(IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace, IN UINT64 VirtualAddress, IN UINT64 PhysicalAddress, IN UINT64 PageCount, IN UINT64 Flags, IN MEMORY_CACHE_TYPE MemoryCacheType)
-{
-    STATUS Status = E_OK;
-    UINT64 CurrentPhysicalAddress = 0;
-    UINT64 CurrentVirtualAddress = 0;
-    UINT64 FailedMapIndex = 0;
-    UINT64 PageTableEntry = 0;
-
-    if (NULL_PTR == VirtualMemorySpace)
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    if (0 != (VirtualAddress % PHYSICAL_MEMORY_PAGE_SIZE))
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    if (0 != (PhysicalAddress % PHYSICAL_MEMORY_PAGE_SIZE))
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    if (0 == PageCount)
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-Cleanup:
-    if (E_OK != Status)
-    {
-        SystemVirtualMemoryUnmapPages(VirtualMemorySpace, VirtualAddress, FailedMapIndex);
-    }
-
-    return Status;
-}
-
-STATUS API SystemVirtualMemoryUnmapPages(IN VIRTUAL_MEMORY_SPACE* VirtualMemorySpace, IN UINT64 VirtualAddress, IN UINT64 PageCount)
-{
-    return E_NOT_OK;
-}
-
-STATUS API SystemVirtualMemoryUpdateFlags(IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace, IN UINT64 VirtualAddress, IN UINT64 PageCount, IN UINT64 Flags, MEMORY_CACHE_TYPE MemoryCacheType)
-{
-    return E_NOT_OK;
-}
-
-
-STATUS API SystemVirtualMemoryQuery
+STATUS API SystemVirtualMemoryMapPages
 (
     IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
-    IN UINT64 VirtualAddress,
-    OUT OPTIONAL UINT64 *PhysicalAddress,
-    OUT OPTIONAL OPTIONAL UINT64* Flags,
-    OUT OPTIONAL MEMORY_CACHE_TYPE *MemoryCacheType
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    IN PHYSICAL_ADDRESS PhysicalAddress,
+    IN UINT64 PageCount,
+    IN UINT64 Flags,
+    IN MEMORY_CACHE_TYPE MemoryCacheType
 )
 {
     STATUS Status = E_OK;
+    UINT64 PagingFlags = 0;
 
     if (NULL_PTR == VirtualMemorySpace)
     {
@@ -279,30 +241,90 @@ STATUS API SystemVirtualMemoryQuery
         goto Cleanup;
     }
 
-    if (0 == VirtualAddress)
+    if (0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress)
     {
         Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if ((0 == VirtualAddress) || (0 == PhysicalAddress) || (0 == PageCount))
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_EXEC))
+    {
+        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_EXEC;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED))
+    {
+        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE))
+    {
+        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_USERMODE))
+    {
+        PagingFlags |= SYSTEM_PAGING_MEMORY_USERMODE;
+    }
+
+    Status = SystemPagingMapPages
+    (
+        VirtualMemorySpace->PageMapLevel4PhysicalAddress,
+        VirtualAddress,
+        PhysicalAddress,
+        PageCount,
+        PagingFlags,
+        MemoryCacheType,
+        SystemPhysicalMemoryAllocatePages,
+        SystemPhysicalMemoryFreePages,
+        PhysicalToVirtual
+    );
+    if (E_OK != Status)
+    {
         goto Cleanup;
     }
 
 Cleanup:
-    if (E_OK != Status)
-    {
-        if (NULL_PTR != PhysicalAddress)
-        {
-            *PhysicalAddress = 0ULL;
-        }
-        if (NULL_PTR != Flags)
-        {
-            *Flags = 0ULL;
-        }
-    }
     return Status;
 }
 
-STATUS API SystemVirtualMemoryIsMapped(IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace, IN UINT64 VirtualAddress, OUT BOOLEAN *IsMapped)
+STATUS API SystemVirtualMemoryUnmapPages
+(
+    IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    IN UINT64 PageCount
+)
 {
-    STATUS Status = E_OK;
+    return E_NOT_OK;
+}
+
+STATUS API SystemVirtualMemoryUpdateFlags
+(
+    IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    IN UINT64 PageCount,
+    IN UINT64 Flags
+)
+{
+    return E_NOT_OK;
+}
+
+STATUS API SystemVirtualMemoryQuery
+(
+    IN CONST VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    OUT OPTIONAL PHYSICAL_ADDRESS *PhysicalAddress,
+    OUT OPTIONAL UINT64 *Flags,
+    OUT OPTIONAL MEMORY_CACHE_TYPE *MemoryCacheType
+)
+{
+    STATUS Status = E_NOT_OK;
 
     if (NULL_PTR == VirtualMemorySpace)
     {
@@ -310,7 +332,7 @@ STATUS API SystemVirtualMemoryIsMapped(IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpa
         goto Cleanup;
     }
 
-    if (NULL_PTR == IsMapped)
+    if (0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress)
     {
         Status = E_NOT_OK;
         goto Cleanup;
@@ -321,6 +343,16 @@ STATUS API SystemVirtualMemoryIsMapped(IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpa
         Status = E_NOT_OK;
         goto Cleanup;
     }
+
+    Status = SystemPagingQuery
+    (
+        VirtualMemorySpace->PageMapLevel4PhysicalAddress,
+        VirtualAddress,
+        PhysicalAddress,
+        Flags,
+        MemoryCacheType,
+        PhysicalToVirtual
+    );
 
 Cleanup:
     return Status;
@@ -346,8 +378,6 @@ static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMem
 
     VirtualMemorySpace->PageMapLevel4PhysicalAddress = 0;
     VirtualMemorySpace->PageMapLevel4VirtualAddress = 0;
-    VirtualMemorySpace->Flags = 0;
-    VirtualMemorySpace->ReferenceCount = 0;
 
     Status = SystemPhysicalMemoryAllocatePages(&VirtualMemorySpace->PageMapLevel4PhysicalAddress, 1);
     if (E_OK != Status)
@@ -355,7 +385,7 @@ static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMem
         goto Cleanup;
     }
 
-    VirtualMemorySpace->PageMapLevel4VirtualAddress = HIGHER_HALF_DIRECT_MAP_VIRTUAL_BASE_ADDRESS + VirtualMemorySpace->PageMapLevel4PhysicalAddress;
+    VirtualMemorySpace->PageMapLevel4VirtualAddress = PhysicalToVirtual(VirtualMemorySpace->PageMapLevel4PhysicalAddress);
     PageMapLevel4 = (UINT64 *)VirtualMemorySpace->PageMapLevel4VirtualAddress;
     KernelPageMapLevel4 = (UINT64 *)KernelMemorySpace.PageMapLevel4VirtualAddress;
 
@@ -381,9 +411,4 @@ static VOID API InitVirtualMemorySpaceSlab(IN OUT VIRTUAL_MEMORY_SPACE_SLAB* Sla
     Slab->FreeBitmap[0] = 0xFFFFFFFFFFFFFFFFULL;
     Slab->FreeBitmap[1] = 0x3FFFFFFFFFFFFFFFULL;
     Slab->FreeCount = SLOT_PER_SLAB;
-}
-
-static BOOLEAN API IsUserspaceAddress(CONST UINT64 VirtualAddress)
-{
-    return VirtualAddress < HIGHER_HALF_DIRECT_MAP_VIRTUAL_BASE_ADDRESS;
 }

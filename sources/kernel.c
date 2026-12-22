@@ -76,10 +76,10 @@ UINT64 API VirtualToPhysical(UINT64 VirtualAddress)
 }
 
 KERNEL_BOOT_INFORMATION KernelBootInformation;
-extern VIRTUAL_MEMORY_SPACE KernelMemorySpace;
 
 STATUS API HigherHafKernelEntry(VOID)
 {
+    VIRTUAL_MEMORY_SPACE *KernelMemorySpace = NULL_PTR;
     LOG_INFO(u"Hello from above\n");
     LOG_INFO(u"Current Address :%x", (UINT64)HigherHafKernelEntry);
     KernelDirectMappingVirtualOffset = MemoryBootStrapInformation.DirectMapBaseAddress;
@@ -87,6 +87,13 @@ STATUS API HigherHafKernelEntry(VOID)
     {
         while(1);
     }
+
+    if (E_OK != SystemVirtualMemoryInit(&MemoryBootStrapInformation))
+    {
+        while(1);
+    }
+
+    SystemVirtualMemoryGetKernelSpace(&KernelMemorySpace);
 
     UINT8 *Buffer = (UINT8 *)&SystemConfigurationTable;
 
@@ -100,7 +107,7 @@ STATUS API HigherHafKernelEntry(VOID)
     LOG_INFO(u"Mapping ECAM Space");
     SystemVirtualMemoryMapPages
     (
-        &KernelMemorySpace, 
+        KernelMemorySpace, 
         KernelDirectMappingVirtualOffset + SystemConfigurationTable.MemoryMappedConfigurationBaseAddress,
         SystemConfigurationTable.MemoryMappedConfigurationBaseAddress,
         0x10000,
@@ -109,7 +116,7 @@ STATUS API HigherHafKernelEntry(VOID)
     );
     SystemVirtualMemoryMapPages
     (
-        &KernelMemorySpace, 
+        KernelMemorySpace, 
         KernelDirectMappingVirtualOffset + SystemConfigurationTable.LocalApicBaseAddress,
         SystemConfigurationTable.LocalApicBaseAddress,
         0x1,
@@ -118,7 +125,7 @@ STATUS API HigherHafKernelEntry(VOID)
     );
     SystemVirtualMemoryMapPages
     (
-        &KernelMemorySpace, 
+        KernelMemorySpace, 
         KernelDirectMappingVirtualOffset + SystemConfigurationTable.IoApicBaseAddress,
         SystemConfigurationTable.IoApicBaseAddress,
         0x1,

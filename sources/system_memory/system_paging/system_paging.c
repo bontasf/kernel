@@ -42,7 +42,7 @@ STATUS API SystemPagingMapPages
     IN UINT64 PageCount, 
     IN UINT64 Flags, 
     IN MEMORY_CACHE_TYPE MemoryCacheType,
-    IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
+    IN OPTIONAL SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_FREE_PAGES FreePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 )
@@ -177,6 +177,65 @@ STATUS API SystemPagingUnmapPages
     return E_NOT_OK;
 }
 
+STATUS API SystemPagingQuery
+(
+    IN UINT64 PageMapLevel4PhysicalAddress, 
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    OUT OPTIONAL PHYSICAL_ADDRESS *PhysicalAddress,
+    OUT OPTIONAL UINT64 *Flags,
+    OUT OPTIONAL MEMORY_CACHE_TYPE *MemoryCacheType,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+)
+{
+    STATUS Status = E_OK;
+    WALK_RESULT WalkResult =
+    {
+        .Entry = NULL_PTR,
+        .PageLevel = VirtualMemoryPageLevelInvalid
+    };
+    UINT64 WalkEntry = 0;
+
+    if (0 == PageMapLevel4PhysicalAddress)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    Status = SystemPagingWalkVirtualMemorySpace
+    (
+        PageMapLevel4PhysicalAddress,
+        VirtualAddress,
+        FALSE,
+        FALSE,
+        &WalkResult,
+        NULL_PTR,
+        PhysicalToVirtual
+    );
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    WalkEntry = *WalkResult.Entry;
+    if (NULL_PTR != PhysicalAddress)
+    {
+        *PhysicalAddress = WalkEntry & PAGE_TABLE_ADDRESS_MASK;
+    }
+
+    /**
+     * @todo add the rest.
+     */
+    
+Cleanup:
+    return Status;
+}
+
 static STATUS API SystemPagingWalkVirtualMemorySpace
 (
     IN UINT64 PageMapLevel4PhysicalAddress,
@@ -219,7 +278,13 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
         goto Cleanup;
     }
 
-    if ((NULL_PTR == AllocatePages) || (NULL_PTR == PhysicalToVirtual))
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if ((TRUE == CreateIfMissing) && (NULL_PTR == AllocatePages))
     {
         Status = E_NOT_OK;
         goto Cleanup;

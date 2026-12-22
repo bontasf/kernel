@@ -66,7 +66,7 @@ STATUS API SystemPagingMapPages
     IN UINT64 PageCount, 
     IN UINT64 Flags, 
     IN MEMORY_CACHE_TYPE MemoryCacheType,
-    IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
+    IN OPTIONAL SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_FREE_PAGES FreePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
@@ -77,6 +77,16 @@ STATUS API SystemPagingUnmapPages
     IN UINT64 VirtualAddress, 
     IN UINT64 PageCount,
     IN SYSTEM_PAGING_FREE_PAGES FreePages,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+);
+
+STATUS API SystemPagingQuery
+(
+    IN UINT64 PageMapLevel4PhysicalAddress, 
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    OUT OPTIONAL PHYSICAL_ADDRESS *PhysicalAddress,
+    OUT OPTIONAL UINT64 *Flags,
+    OUT OPTIONAL MEMORY_CACHE_TYPE *MemoryCacheType,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
 
