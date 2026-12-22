@@ -17,9 +17,16 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "system_memory_bootstrap_allocator.h"
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
 
-#define PAGE_SIZE 4096
+#include "system_memory_bootstrap_allocator.h"
+#include "system_memory_types.h"
+
+/***************************************************************************************************
+ *  TYPES
+ **************************************************************************************************/
 
 typedef struct _SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR
 {
@@ -29,12 +36,20 @@ typedef struct _SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR
     BOOLEAN IsClosed;
 } SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR;
 
-static SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR BootstrapAllocator = { 0 };
+/***************************************************************************************************
+ *  LOCAL VARIABLES
+ **************************************************************************************************/
+
+static SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR SystemMemoryBootstrapAllocatorState = { 0 };
+
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
 
 STATUS API SystemMemoryBootstrapAllocatorInit(IN MEMORY_REGION_DESCRIPTOR *MemoryRegionDescriptor, IN UINT64 MemoryRegionDescriptorCount, IN UINT64 PageCapacity)
 {
     STATUS Status = E_OK;
-    UINT64 HighestFittingAddress = 0U;
+    PHYSICAL_ADDRESS HighestFittingAddress = 0U;
 
     if ((NULL_PTR == MemoryRegionDescriptor) || (0 == MemoryRegionDescriptorCount))
     {
@@ -42,7 +57,7 @@ STATUS API SystemMemoryBootstrapAllocatorInit(IN MEMORY_REGION_DESCRIPTOR *Memor
         goto Cleanup;
     }
 
-    if (TRUE == BootstrapAllocator.IsClosed)
+    if (TRUE == SystemMemoryBootstrapAllocatorState.IsClosed)
     {
         Status = E_NOT_OK;
         goto Cleanup;
@@ -50,7 +65,7 @@ STATUS API SystemMemoryBootstrapAllocatorInit(IN MEMORY_REGION_DESCRIPTOR *Memor
 
     for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < MemoryRegionDescriptorCount; MemoryDescriptorIndex ++)
     {
-        if ((MemoryRegionDescriptor[MemoryDescriptorIndex].PageCount >= PageCapacity) && 
+        if ((MemoryRegionDescriptor[MemoryDescriptorIndex].PageCount >= PageCapacity) &&
             (MemoryUsable == MemoryRegionDescriptor[MemoryDescriptorIndex].Type))
         {
             if (HighestFittingAddress < MemoryRegionDescriptor[MemoryDescriptorIndex].PhysicalStart)
@@ -66,55 +81,57 @@ STATUS API SystemMemoryBootstrapAllocatorInit(IN MEMORY_REGION_DESCRIPTOR *Memor
         goto Cleanup;
     }
 
-    BootstrapAllocator.StartAddress = HighestFittingAddress;
-    BootstrapAllocator.PageCapacity = PageCapacity;
-    BootstrapAllocator.NumberOfUsedPages = 0;
+    SystemMemoryBootstrapAllocatorState.StartAddress = HighestFittingAddress;
+    SystemMemoryBootstrapAllocatorState.PageCapacity = PageCapacity;
+    SystemMemoryBootstrapAllocatorState.NumberOfUsedPages = 0;
 
 Cleanup:
     return Status;
 }
 
-STATUS API SystemMemoryBootstrapAllocatorTake(OUT UINT64 *StartAddress, IN UINT64 NumberOfPages)
+STATUS API SystemMemoryBootstrapAllocatorTake(OUT PHYSICAL_ADDRESS *StartAddress, IN UINT64 NumberOfPages)
 {
     STATUS Status = E_OK;
 
-    if (TRUE == BootstrapAllocator.IsClosed)
+    if (TRUE == SystemMemoryBootstrapAllocatorState.IsClosed)
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    if (BootstrapAllocator.NumberOfUsedPages + NumberOfPages > BootstrapAllocator.PageCapacity)
+    if (SystemMemoryBootstrapAllocatorState.NumberOfUsedPages + NumberOfPages > SystemMemoryBootstrapAllocatorState.PageCapacity)
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    *StartAddress = BootstrapAllocator.StartAddress + PAGE_SIZE * BootstrapAllocator.NumberOfUsedPages;
-    BootstrapAllocator.NumberOfUsedPages += NumberOfPages;
+    *StartAddress = SystemMemoryBootstrapAllocatorState.StartAddress + SYSTEM_MEMORY_PAGE_SIZE * SystemMemoryBootstrapAllocatorState.NumberOfUsedPages;
+    SystemMemoryBootstrapAllocatorState.NumberOfUsedPages += NumberOfPages;
+
 Cleanup:
     return Status;
 }
 
-STATUS API SystemMemoryBootstrapAllocatorClose(OUT PHYSICAL_ADDRESS* BootstapAllocatorReservedRegionStartAddress, OUT UINT64 *BootstapAllocatorReservedRegionNumberOfPages)
+STATUS API SystemMemoryBootstrapAllocatorClose(OUT PHYSICAL_ADDRESS *ReservedRegionStartAddress, OUT UINT64 *ReservedRegionNumberOfPages)
 {
     STATUS Status = E_OK;
 
-    if ((NULL_PTR == BootstapAllocatorReservedRegionStartAddress) || (NULL_PTR == BootstapAllocatorReservedRegionNumberOfPages))
+    if ((NULL_PTR == ReservedRegionStartAddress) || (NULL_PTR == ReservedRegionNumberOfPages))
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    if (TRUE == BootstrapAllocator.IsClosed)
+    if (TRUE == SystemMemoryBootstrapAllocatorState.IsClosed)
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    *BootstapAllocatorReservedRegionStartAddress = BootstrapAllocator.StartAddress;
-    *BootstapAllocatorReservedRegionNumberOfPages = BootstrapAllocator.NumberOfUsedPages;
-    BootstrapAllocator.IsClosed = TRUE;
+    *ReservedRegionStartAddress = SystemMemoryBootstrapAllocatorState.StartAddress;
+    *ReservedRegionNumberOfPages = SystemMemoryBootstrapAllocatorState.NumberOfUsedPages;
+    SystemMemoryBootstrapAllocatorState.IsClosed = TRUE;
+
 Cleanup:
     return Status;
 }

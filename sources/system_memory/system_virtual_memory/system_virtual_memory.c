@@ -17,6 +17,10 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
+
 #include "system_virtual_memory.h"
 
 #include "utils.h"
@@ -25,46 +29,64 @@
 #include "system_log.h"
 #include "system_paging.h"
 
+/***************************************************************************************************
+ *  DEFINES
+ **************************************************************************************************/
+
 #define MODULE_TAG u"SYSTEM_VIRTUAL_MEMORY"
 
-#define HIGHER_HALF_DIRECT_MAP_VIRTUAL_BASE_ADDRESS     (0xFFFF800000000000ULL)
+#define SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB (126ULL)
 
-#define SLOT_PER_SLAB (126ULL)
+/***************************************************************************************************
+ *  TYPES
+ **************************************************************************************************/
 
-typedef struct _VIRTUAL_MEMORY_SPACE
+typedef struct _SYSTEM_VIRTUAL_MEMORY_SPACE
 {
-    UINT64 PageMapLevel4PhysicalAddress;
-    UINT64 PageMapLevel4VirtualAddress;
+    PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress;
+    VIRTUAL_ADDRESS PageMapLevel4VirtualAddress;
     UINT64 Reserved0;
     UINT64 Reserved1;
-} VIRTUAL_MEMORY_SPACE;
+} SYSTEM_VIRTUAL_MEMORY_SPACE;
 
-typedef struct _VIRTUAL_MEMORY_SPACE_SLAB VIRTUAL_MEMORY_SPACE_SLAB;
+typedef struct _SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB;
 
-typedef struct _VIRTUAL_MEMORY_SPACE_SLAB
+typedef struct _SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB
 {
-    VIRTUAL_MEMORY_SPACE_SLAB *Next;
-    VIRTUAL_MEMORY_SPACE_SLAB *Previous;
-    UINT16                     FreeCount;
-    UINT8                      Reserved0[6];
-    UINT64                     FreeBitmap[2];
-    UINT8                      Reserved1[24];
-    VIRTUAL_MEMORY_SPACE       Slots[SLOT_PER_SLAB];
-} VIRTUAL_MEMORY_SPACE_SLAB;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Next;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Previous;
+    UINT16                            FreeCount;
+    UINT8                             Reserved0[6];
+    UINT64                            FreeBitmap[2];
+    UINT8                             Reserved1[24];
+    SYSTEM_VIRTUAL_MEMORY_SPACE       Slots[SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB];
+} SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB;
 
-COMPILE_ASSERT(sizeof(VIRTUAL_MEMORY_SPACE_SLAB) == 4096, VIRTUAL_MEMORY_SLAB_SIZE_IS_4096);
+COMPILE_ASSERT(sizeof(SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB) == 4096, SYSTEM_VIRTUAL_MEMORY_SLAB_SIZE_IS_4096);
 
-static VIRTUAL_MEMORY_SPACE KernelMemorySpace =
+/***************************************************************************************************
+ *  LOCAL VARIABLES
+ **************************************************************************************************/
+
+static SYSTEM_VIRTUAL_MEMORY_SPACE SystemVirtualMemoryKernelSpace =
 {
     .PageMapLevel4PhysicalAddress = 0,
     .PageMapLevel4VirtualAddress = 0
 };
 
-static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
+static SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *SystemVirtualMemorySpaceSlab = NULL_PTR;
 
-static VOID API InitVirtualMemorySpaceSlab(IN OUT VIRTUAL_MEMORY_SPACE_SLAB* Slab);
+/***************************************************************************************************
+ *  LOCAL FUNCTION DECLARATIONS
+ **************************************************************************************************/
 
-static VIRTUAL_MEMORY_SPACE_SLAB *VirtualMemorySpaceSlab = NULL_PTR;
+static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
+
+static VOID API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab);
+
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
 
 STATUS API SystemVirtualMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
@@ -76,15 +98,15 @@ STATUS API SystemVirtualMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION 
         goto Cleanup;
     }
 
-    VirtualMemorySpaceSlab = NULL_PTR;
-    KernelMemorySpace.PageMapLevel4PhysicalAddress = BootstrapInformation->PageMapLevel4PhysicalAddress;
-    KernelMemorySpace.PageMapLevel4VirtualAddress = PhysicalToVirtual(BootstrapInformation->PageMapLevel4PhysicalAddress);
+    SystemVirtualMemorySpaceSlab = NULL_PTR;
+    SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress = BootstrapInformation->PageMapLevel4PhysicalAddress;
+    SystemVirtualMemoryKernelSpace.PageMapLevel4VirtualAddress = PhysicalToVirtual(BootstrapInformation->PageMapLevel4PhysicalAddress);
 
 Cleanup:
     return Status;
 }
 
-STATUS API SystemVirtualMemoryGetKernelSpace(OUT VIRTUAL_MEMORY_SPACE **KernelSpace)
+STATUS API SystemVirtualMemoryGetKernelSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **KernelSpace)
 {
     STATUS Status = E_OK;
 
@@ -100,17 +122,17 @@ STATUS API SystemVirtualMemoryGetKernelSpace(OUT VIRTUAL_MEMORY_SPACE **KernelSp
         goto Cleanup;
     }
 
-    *KernelSpace = &KernelMemorySpace;
+    *KernelSpace = &SystemVirtualMemoryKernelSpace;
 Cleanup:
     return Status;
 }
 
-STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
+STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
     STATUS Status = E_OK;
     UINT64 PhysicalAddress = 0;
-    VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
-    VIRTUAL_MEMORY_SPACE_SLAB *AllocateSlab = NULL_PTR;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *AllocateSlab = NULL_PTR;
     UINT16 SlotIndex = 0;
     UINT8 BitmapSelector = 0;
     UINT8 BitmapBit = 0;
@@ -127,7 +149,7 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemo
         goto Cleanup;
     }
 
-    if (NULL_PTR == VirtualMemorySpaceSlab)
+    if (NULL_PTR == SystemVirtualMemorySpaceSlab)
     {
         Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, 1);
         if (E_OK != Status)
@@ -135,12 +157,12 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemo
             goto Cleanup;
         }
 
-        AllocateSlab = (VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
-        InitVirtualMemorySpaceSlab(AllocateSlab);
-        VirtualMemorySpaceSlab = AllocateSlab;
+        AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
+        SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        SystemVirtualMemorySpaceSlab = AllocateSlab;
     }
 
-    Slab = VirtualMemorySpaceSlab;
+    Slab = SystemVirtualMemorySpaceSlab;
     while ((0 == Slab->FreeCount) && (NULL_PTR != Slab->Next))
     {
         Slab = Slab->Next;
@@ -154,8 +176,8 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemo
             goto Cleanup;
         }
 
-        AllocateSlab = (VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
-        InitVirtualMemorySpaceSlab(AllocateSlab);
+        AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
+        SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
         AllocateSlab->Previous = Slab;
         Slab->Next = AllocateSlab;
         Slab = AllocateSlab;
@@ -181,7 +203,7 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT VIRTUAL_MEMORY_SPACE **VirtualMemo
     Slab->FreeBitmap[BitmapSelector] &= (~(1ULL << BitmapBit));
     Slab->FreeCount--;
     SlotIndex = BitmapSelector * 64 + BitmapBit;
-    Status = InitVirtualMemorySpace(&Slab->Slots[SlotIndex]);
+    Status = SystemVirtualMemoryInitSpace(&Slab->Slots[SlotIndex]);
     if (E_OK != Status)
     {
         Slab->FreeBitmap[BitmapSelector] |= (1ULL << BitmapBit);
@@ -195,12 +217,12 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemVirtualMemoryDestroySpace(IN OUT VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
+STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
     return E_NOT_OK;
 }
 
-STATUS API SystemVirtualMemorySwitchSpace(IN CONST VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
+STATUS API SystemVirtualMemorySwitchSpace(IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
 {
     STATUS Status = E_OK;
 
@@ -224,7 +246,7 @@ Cleanup:
 
 STATUS API SystemVirtualMemoryMapPages
 (
-    IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
     IN VIRTUAL_ADDRESS VirtualAddress,
     IN PHYSICAL_ADDRESS PhysicalAddress,
     IN UINT64 PageCount,
@@ -253,9 +275,9 @@ STATUS API SystemVirtualMemoryMapPages
         goto Cleanup;
     }
 
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_EXEC))
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE))
     {
-        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_EXEC;
+        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_EXECUTE;
     }
 
     if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED))
@@ -268,9 +290,9 @@ STATUS API SystemVirtualMemoryMapPages
         PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE;
     }
 
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_USERMODE))
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE))
     {
-        PagingFlags |= SYSTEM_PAGING_MEMORY_USERMODE;
+        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_USER_MODE;
     }
 
     Status = SystemPagingMapPages
@@ -296,7 +318,7 @@ Cleanup:
 
 STATUS API SystemVirtualMemoryUnmapPages
 (
-    IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
     IN VIRTUAL_ADDRESS VirtualAddress,
     IN UINT64 PageCount
 )
@@ -306,7 +328,7 @@ STATUS API SystemVirtualMemoryUnmapPages
 
 STATUS API SystemVirtualMemoryUpdateFlags
 (
-    IN VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
     IN VIRTUAL_ADDRESS VirtualAddress,
     IN UINT64 PageCount,
     IN UINT64 Flags
@@ -317,7 +339,7 @@ STATUS API SystemVirtualMemoryUpdateFlags
 
 STATUS API SystemVirtualMemoryQuery
 (
-    IN CONST VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
     IN VIRTUAL_ADDRESS VirtualAddress,
     OUT OPTIONAL PHYSICAL_ADDRESS *PhysicalAddress,
     OUT OPTIONAL UINT64 *Flags,
@@ -358,7 +380,11 @@ Cleanup:
     return Status;
 }
 
-static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
+/***************************************************************************************************
+ *  LOCAL FUNCTIONS
+ **************************************************************************************************/
+
+static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
 {
     STATUS Status = E_OK;
     UINT64 *PageMapLevel4 = NULL_PTR;
@@ -370,7 +396,7 @@ static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMem
         goto Cleanup;
     }
 
-    if (0 == KernelMemorySpace.PageMapLevel4VirtualAddress)
+    if (0 == SystemVirtualMemoryKernelSpace.PageMapLevel4VirtualAddress)
     {
         Status = E_NOT_OK;
         goto Cleanup;
@@ -387,7 +413,7 @@ static STATUS API InitVirtualMemorySpace(IN OUT VIRTUAL_MEMORY_SPACE *VirtualMem
 
     VirtualMemorySpace->PageMapLevel4VirtualAddress = PhysicalToVirtual(VirtualMemorySpace->PageMapLevel4PhysicalAddress);
     PageMapLevel4 = (UINT64 *)VirtualMemorySpace->PageMapLevel4VirtualAddress;
-    KernelPageMapLevel4 = (UINT64 *)KernelMemorySpace.PageMapLevel4VirtualAddress;
+    KernelPageMapLevel4 = (UINT64 *)SystemVirtualMemoryKernelSpace.PageMapLevel4VirtualAddress;
 
     for (UINT64 PageMapLevel4Index = 0; PageMapLevel4Index < 256; PageMapLevel4Index ++)
     {
@@ -404,11 +430,11 @@ Cleanup:
     return Status;
 }
 
-static VOID API InitVirtualMemorySpaceSlab(IN OUT VIRTUAL_MEMORY_SPACE_SLAB* Slab)
+static VOID API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab)
 {
     Slab->Next = NULL_PTR;
     Slab->Previous = NULL_PTR;
     Slab->FreeBitmap[0] = 0xFFFFFFFFFFFFFFFFULL;
     Slab->FreeBitmap[1] = 0x3FFFFFFFFFFFFFFFULL;
-    Slab->FreeCount = SLOT_PER_SLAB;
+    Slab->FreeCount = SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB;
 }

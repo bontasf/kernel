@@ -51,7 +51,7 @@ typedef struct _HEAP_BLOCK
     UINT64 AllocaterTag;
 } HEAP_BLOCK;
 
-extern VIRTUAL_MEMORY_SPACE KernelMemorySpace;
+extern SYSTEM_VIRTUAL_MEMORY_SPACE KernelMemorySpace;
 
 static UINT64 PageCapacity = 0;
 static HEAP_BLOCK *SystemHeap = NULL_PTR;
@@ -92,7 +92,7 @@ STATUS API SystemHeapInit(VOID)
 
     SystemHeap = (HEAP_BLOCK *)HIGHER_HALF_KERNEL_HEAP;
     SystemHeap->Magic = HEAP_MAGIC_FREE;
-    SystemHeap->Size = PageCapacity * PHYSICAL_MEMORY_PAGE_SIZE - sizeof(*SystemHeap);
+    SystemHeap->Size = PageCapacity * SYSTEM_MEMORY_PAGE_SIZE - sizeof(*SystemHeap);
     SystemHeap->Flags = FREE_BLOCK_MASK;
     SystemHeap->Next = NULL_PTR;
     SystemHeap->Previous = NULL_PTR;
@@ -238,7 +238,7 @@ STATUS API SystemHeapFree(IN OUT VOID **Buffer)
     }
 
     if (((UINT64)(*Buffer) < (HIGHER_HALF_KERNEL_HEAP + sizeof(*HeapBlock))) ||
-        ((UINT64)(*Buffer) > (HIGHER_HALF_KERNEL_HEAP + (PageCapacity * PHYSICAL_MEMORY_PAGE_SIZE) - sizeof(*HeapBlock))))
+        ((UINT64)(*Buffer) > (HIGHER_HALF_KERNEL_HEAP + (PageCapacity * SYSTEM_MEMORY_PAGE_SIZE) - sizeof(*HeapBlock))))
     {
         Status = E_NOT_OK;
         goto Cleanup;
@@ -318,11 +318,11 @@ static STATUS API IncreaseAllocatedHeap(HEAP_BLOCK *LastHeapBlock, UINT64 Size)
 
     if ((HEAP_MAGIC_FREE == LastHeapBlock->Magic) && (0 != (LastHeapBlock->Flags & FREE_BLOCK_MASK)))
     {
-        NeededPages = ALIGN_UP((Size - LastHeapBlock->Size ), PHYSICAL_MEMORY_PAGE_SIZE) / PHYSICAL_MEMORY_PAGE_SIZE;
+        NeededPages = ALIGN_UP((Size - LastHeapBlock->Size ), SYSTEM_MEMORY_PAGE_SIZE) / SYSTEM_MEMORY_PAGE_SIZE;
     }
     else
     {
-        NeededPages = ALIGN_UP((Size + sizeof(*LastHeapBlock)), PHYSICAL_MEMORY_PAGE_SIZE) / PHYSICAL_MEMORY_PAGE_SIZE;
+        NeededPages = ALIGN_UP((Size + sizeof(*LastHeapBlock)), SYSTEM_MEMORY_PAGE_SIZE) / SYSTEM_MEMORY_PAGE_SIZE;
     }
 
     AllocatedPages = (1ULL << (CeilLog2(NeededPages)));
@@ -331,7 +331,7 @@ static STATUS API IncreaseAllocatedHeap(HEAP_BLOCK *LastHeapBlock, UINT64 Size)
         AllocatedPages = HEAP_PHYSICAL_ALLOCATION_PAGE_COUNT;
     }
 
-    if (HIGHER_HALF_KERNEL_HEAP + (PageCapacity + AllocatedPages) * PHYSICAL_MEMORY_PAGE_SIZE >= HIGHER_HALF_KERNEL_HEAP_LIMIT)
+    if (HIGHER_HALF_KERNEL_HEAP + (PageCapacity + AllocatedPages) * SYSTEM_MEMORY_PAGE_SIZE >= HIGHER_HALF_KERNEL_HEAP_LIMIT)
     {
         Status = E_NOT_OK;
         goto Cleanup;
@@ -346,7 +346,7 @@ static STATUS API IncreaseAllocatedHeap(HEAP_BLOCK *LastHeapBlock, UINT64 Size)
     Status = SystemVirtualMemoryMapPages
     (
         &KernelMemorySpace,
-        HIGHER_HALF_KERNEL_HEAP + (PageCapacity * PHYSICAL_MEMORY_PAGE_SIZE),
+        HIGHER_HALF_KERNEL_HEAP + (PageCapacity * SYSTEM_MEMORY_PAGE_SIZE),
         PhysicalAddress,
         AllocatedPages,
         SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE | SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED,
@@ -363,7 +363,7 @@ static STATUS API IncreaseAllocatedHeap(HEAP_BLOCK *LastHeapBlock, UINT64 Size)
         HEAP_BLOCK *AllocatedHeap = (HEAP_BLOCK *)((UINT64)LastHeapBlock + sizeof(*LastHeapBlock) + LastHeapBlock->Size);
         AllocatedHeap->Magic = HEAP_MAGIC_FREE;
         AllocatedHeap->Flags |= FREE_BLOCK_MASK;
-        AllocatedHeap->Size = (AllocatedPages * PHYSICAL_MEMORY_PAGE_SIZE) - sizeof(*AllocatedHeap);
+        AllocatedHeap->Size = (AllocatedPages * SYSTEM_MEMORY_PAGE_SIZE) - sizeof(*AllocatedHeap);
         AllocatedHeap->Next = NULL_PTR;
         AllocatedHeap->Previous = LastHeapBlock;
         AllocatedHeap->AllocaterTag = TagFromChar16(u"HEAP");
@@ -371,7 +371,7 @@ static STATUS API IncreaseAllocatedHeap(HEAP_BLOCK *LastHeapBlock, UINT64 Size)
     }
     else
     {
-        LastHeapBlock->Size += (AllocatedPages * PHYSICAL_MEMORY_PAGE_SIZE);
+        LastHeapBlock->Size += (AllocatedPages * SYSTEM_MEMORY_PAGE_SIZE);
     }
 Cleanup:
     if (E_OK != Status)

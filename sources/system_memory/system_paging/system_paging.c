@@ -17,30 +17,70 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
+
 #include "system_paging.h"
 #include "utils.h"
 
-#define PAGE_TABLE_ADDRESS_MASK (0x000FFFFFFFFFF000ULL)
-#define PRESENT_PAGE_MASK       (1ULL << 0ULL) 
+/***************************************************************************************************
+ *  DEFINES
+ **************************************************************************************************/
+
+/* Page table entry bits */
+#define SYSTEM_PAGING_ENTRY_PRESENT_MASK            (1ULL << 0ULL)
+#define SYSTEM_PAGING_ENTRY_READ_WRITE_MASK         (1ULL << 1ULL)
+#define SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK    (1ULL << 2ULL)
+#define SYSTEM_PAGING_ENTRY_GLOBAL_ENABLE_MASK      (1ULL << 8ULL)
+#define SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK    (1ULL << 63ULL)
+#define SYSTEM_PAGING_ENTRY_ADDRESS_MASK            (0x000FFFFFFFFFF000ULL)
+
+/***************************************************************************************************
+ *  TYPES
+ **************************************************************************************************/
+
+typedef enum _SYSTEM_PAGING_PAGE_LEVEL
+{
+    SystemPagingPageLevelPageMapLevel4,
+    SystemPagingPageLevelPageDirectoryPointerTable,
+    SystemPagingPageLevelPageDirectory,
+    SystemPagingPageLevelPageTable,
+    SystemPagingPageLevelInvalid
+} SYSTEM_PAGING_PAGE_LEVEL;
+
+typedef struct _SYSTEM_PAGING_WALK_RESULT
+{
+    UINT64 *Entry;
+    SYSTEM_PAGING_PAGE_LEVEL PageLevel;
+} SYSTEM_PAGING_WALK_RESULT;
+
+/***************************************************************************************************
+ *  LOCAL FUNCTION DECLARATIONS
+ **************************************************************************************************/
 
 static STATUS API SystemPagingWalkVirtualMemorySpace
 (
-    IN UINT64 PageMapLevel4PhysicalAddress,
-    IN UINT64 VirtualAddress,
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN VIRTUAL_ADDRESS VirtualAddress,
     IN BOOLEAN CreateIfMissing,
     IN BOOLEAN IsUserModePage,
-    OUT WALK_RESULT *WalkResult,
+    OUT SYSTEM_PAGING_WALK_RESULT *WalkResult,
     IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
 
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
+
 STATUS API SystemPagingMapPages
 (
-    IN UINT64 PageMapLevel4PhysicalAddress, 
-    IN UINT64 VirtualAddress, 
-    IN UINT64 PhysicalAddress, 
-    IN UINT64 PageCount, 
-    IN UINT64 Flags, 
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    IN PHYSICAL_ADDRESS PhysicalAddress,
+    IN UINT64 PageCount,
+    IN UINT64 Flags,
     IN MEMORY_CACHE_TYPE MemoryCacheType,
     IN OPTIONAL SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_FREE_PAGES FreePages,
@@ -48,13 +88,13 @@ STATUS API SystemPagingMapPages
 )
 {
     STATUS Status = E_OK;
-    WALK_RESULT WalkResult =
+    SYSTEM_PAGING_WALK_RESULT WalkResult =
     {
         .Entry = NULL_PTR,
-        .PageLevel = VirtualMemoryPageLevelInvalid
+        .PageLevel = SystemPagingPageLevelInvalid
     };
-    UINT64 CurrentPhysicalAddress = 0;
-    UINT64 CurrentVirtualAddress = 0;
+    PHYSICAL_ADDRESS CurrentPhysicalAddress = 0;
+    VIRTUAL_ADDRESS CurrentVirtualAddress = 0;
     UINT64 FailedMapIndex = 0;
     UINT64 PageTableEntry = 0;
     BOOLEAN IsUserModePage = FALSE;
@@ -65,13 +105,13 @@ STATUS API SystemPagingMapPages
         goto Cleanup;
     }
 
-    if (0 != (VirtualAddress % PHYSICAL_MEMORY_PAGE_SIZE))
+    if (0 != (VirtualAddress % SYSTEM_MEMORY_PAGE_SIZE))
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    if (0 != (PhysicalAddress % PHYSICAL_MEMORY_PAGE_SIZE))
+    if (0 != (PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE))
     {
         Status = E_NOT_OK;
         goto Cleanup;
@@ -83,23 +123,23 @@ STATUS API SystemPagingMapPages
         goto Cleanup;
     }
 
-    if (0 != (Flags & SYSTEM_PAGING_MEMORY_USERMODE))
+    if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE))
     {
         IsUserModePage = TRUE;
     }
 
     CurrentPhysicalAddress = PhysicalAddress;
     CurrentVirtualAddress = VirtualAddress;
-    for (UINT64 PageIndex = 0; PageIndex < PageCount ; PageIndex ++)
+    for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex ++)
     {
         Status = SystemPagingWalkVirtualMemorySpace
         (
-            PageMapLevel4PhysicalAddress, 
-            CurrentVirtualAddress, 
+            PageMapLevel4PhysicalAddress,
+            CurrentVirtualAddress,
             TRUE,
             IsUserModePage,
-            &WalkResult, 
-            AllocatePages, 
+            &WalkResult,
+            AllocatePages,
             PhysicalToVirtual
         );
         if (E_OK != Status)
@@ -108,7 +148,7 @@ STATUS API SystemPagingMapPages
             goto Cleanup;
         }
 
-        if (VirtualMemoryPageLevelPageTable != WalkResult.PageLevel)
+        if (SystemPagingPageLevelPageTable != WalkResult.PageLevel)
         {
             /* Currently not supported */
             FailedMapIndex = PageIndex;
@@ -116,38 +156,38 @@ STATUS API SystemPagingMapPages
             goto Cleanup;
         }
 
-        if (0 != ((*(WalkResult.Entry) & PRESENT_MASK)))
+        if (0 != ((*(WalkResult.Entry) & SYSTEM_PAGING_ENTRY_PRESENT_MASK)))
         {
             FailedMapIndex = PageIndex;
             Status = E_NOT_OK;
             goto Cleanup;
         }
 
-        PageTableEntry = (CurrentPhysicalAddress & PAGE_TABLE_ADDRESS_MASK);
-        PageTableEntry |= PRESENT_MASK;
+        PageTableEntry = (CurrentPhysicalAddress & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
+        PageTableEntry |= SYSTEM_PAGING_ENTRY_PRESENT_MASK;
         PageTableEntry |= (((UINT64)(MemoryCacheType) >> 0ULL) & 1ULL) << 3ULL;
         PageTableEntry |= (((UINT64)(MemoryCacheType) >> 1ULL) & 1ULL) << 4ULL;
         PageTableEntry |= (((UINT64)(MemoryCacheType) >> 2ULL) & 1ULL) << 7ULL;
         if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE))
         {
-            PageTableEntry |= READ_WRITE_MASK;
+            PageTableEntry |= SYSTEM_PAGING_ENTRY_READ_WRITE_MASK;
         }
-        if (0 == (Flags & SYSTEM_PAGING_MEMORY_FLAG_EXEC))
+        if (0 == (Flags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE))
         {
-            PageTableEntry |= EXECUTE_DISABLE_MASK;
+            PageTableEntry |= SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK;
         }
         if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED))
         {
-            PageTableEntry |= GLOBAL_ENABLE_MASK;
+            PageTableEntry |= SYSTEM_PAGING_ENTRY_GLOBAL_ENABLE_MASK;
         }
-        if (0 != (Flags & SYSTEM_PAGING_MEMORY_USERMODE))
+        if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE))
         {
-            PageTableEntry |= USER_SUPERVISOR_MASK;
+            PageTableEntry |= SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK;
         }
 
         *(WalkResult.Entry) = PageTableEntry;
-        CurrentPhysicalAddress += PHYSICAL_MEMORY_PAGE_SIZE;
-        CurrentVirtualAddress += PHYSICAL_MEMORY_PAGE_SIZE;
+        CurrentPhysicalAddress += SYSTEM_MEMORY_PAGE_SIZE;
+        CurrentVirtualAddress += SYSTEM_MEMORY_PAGE_SIZE;
     }
 
 Cleanup:
@@ -161,8 +201,8 @@ Cleanup:
 
 STATUS API SystemPagingUnmapPages
 (
-    IN UINT64 PageMapLevel4PhysicalAddress, 
-    IN UINT64 VirtualAddress, 
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN VIRTUAL_ADDRESS VirtualAddress,
     IN UINT64 PageCount,
     IN SYSTEM_PAGING_FREE_PAGES FreePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
@@ -179,7 +219,7 @@ STATUS API SystemPagingUnmapPages
 
 STATUS API SystemPagingQuery
 (
-    IN UINT64 PageMapLevel4PhysicalAddress, 
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
     IN VIRTUAL_ADDRESS VirtualAddress,
     OUT OPTIONAL PHYSICAL_ADDRESS *PhysicalAddress,
     OUT OPTIONAL UINT64 *Flags,
@@ -188,10 +228,10 @@ STATUS API SystemPagingQuery
 )
 {
     STATUS Status = E_OK;
-    WALK_RESULT WalkResult =
+    SYSTEM_PAGING_WALK_RESULT WalkResult =
     {
         .Entry = NULL_PTR,
-        .PageLevel = VirtualMemoryPageLevelInvalid
+        .PageLevel = SystemPagingPageLevelInvalid
     };
     UINT64 WalkEntry = 0;
 
@@ -225,32 +265,36 @@ STATUS API SystemPagingQuery
     WalkEntry = *WalkResult.Entry;
     if (NULL_PTR != PhysicalAddress)
     {
-        *PhysicalAddress = WalkEntry & PAGE_TABLE_ADDRESS_MASK;
+        *PhysicalAddress = WalkEntry & SYSTEM_PAGING_ENTRY_ADDRESS_MASK;
     }
 
     /**
      * @todo add the rest.
      */
-    
+
 Cleanup:
     return Status;
 }
 
+/***************************************************************************************************
+ *  LOCAL FUNCTIONS
+ **************************************************************************************************/
+
 static STATUS API SystemPagingWalkVirtualMemorySpace
 (
-    IN UINT64 PageMapLevel4PhysicalAddress,
-    IN UINT64 VirtualAddress,
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN VIRTUAL_ADDRESS VirtualAddress,
     IN BOOLEAN CreateIfMissing,
     IN BOOLEAN IsUserModePage,
-    OUT WALK_RESULT *WalkResult,
+    OUT SYSTEM_PAGING_WALK_RESULT *WalkResult,
     IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 )
 {
     STATUS Status = E_OK;
-    UINT64 PageDirectoryPointerTablePhysicalAddress = 0;
-    UINT64 PageDirectoryPhysicalAddress = 0;
-    UINT64 PageTablePhysicalAddress = 0;
+    PHYSICAL_ADDRESS PageDirectoryPointerTablePhysicalAddress = 0;
+    PHYSICAL_ADDRESS PageDirectoryPhysicalAddress = 0;
+    PHYSICAL_ADDRESS PageTablePhysicalAddress = 0;
 
     UINT64 PageDirectoryPointerTableResult = 0;
     UINT64 PageDirectoryResult = 0;
@@ -291,7 +335,7 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
     }
 
     PageMapLevel4 = (UINT64 *)PhysicalToVirtual(PageMapLevel4PhysicalAddress);
-    if (0ULL == (PageMapLevel4[PageMapLevel4Index] & PRESENT_PAGE_MASK))
+    if (0ULL == (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
     {
         if (TRUE == CreateIfMissing)
         {
@@ -300,11 +344,11 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
             {
                 goto Cleanup;
             }
-            MemorySet((VOID *)PhysicalToVirtual(PageDirectoryPointerTablePhysicalAddress), 0, PHYSICAL_MEMORY_PAGE_SIZE);
-            PageDirectoryPointerTableResult = PageDirectoryPointerTablePhysicalAddress | READ_WRITE_MASK | PRESENT_MASK;
+            MemorySet((VOID *)PhysicalToVirtual(PageDirectoryPointerTablePhysicalAddress), 0, SYSTEM_MEMORY_PAGE_SIZE);
+            PageDirectoryPointerTableResult = PageDirectoryPointerTablePhysicalAddress | SYSTEM_PAGING_ENTRY_READ_WRITE_MASK | SYSTEM_PAGING_ENTRY_PRESENT_MASK;
             if (TRUE == IsUserModePage)
             {
-                PageDirectoryPointerTableResult |= USER_SUPERVISOR_MASK;
+                PageDirectoryPointerTableResult |= SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK;
             }
             PageMapLevel4[PageMapLevel4Index] = PageDirectoryPointerTableResult;
         }
@@ -315,8 +359,8 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
         }
     }
 
-    PageDirectoryPointerTable = (UINT64 *)PhysicalToVirtual(PageMapLevel4[PageMapLevel4Index] & PAGE_TABLE_ADDRESS_MASK);
-    if (0ULL == (PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & PRESENT_PAGE_MASK))
+    PageDirectoryPointerTable = (UINT64 *)PhysicalToVirtual(PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
+    if (0ULL == (PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
     {
         if (TRUE == CreateIfMissing)
         {
@@ -325,11 +369,11 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
             {
                 goto Cleanup;
             }
-            MemorySet((VOID *)PhysicalToVirtual(PageDirectoryPhysicalAddress), 0, PHYSICAL_MEMORY_PAGE_SIZE);
-            PageDirectoryResult = PageDirectoryPhysicalAddress | READ_WRITE_MASK | PRESENT_MASK;
+            MemorySet((VOID *)PhysicalToVirtual(PageDirectoryPhysicalAddress), 0, SYSTEM_MEMORY_PAGE_SIZE);
+            PageDirectoryResult = PageDirectoryPhysicalAddress | SYSTEM_PAGING_ENTRY_READ_WRITE_MASK | SYSTEM_PAGING_ENTRY_PRESENT_MASK;
             if (TRUE == IsUserModePage)
             {
-                PageDirectoryResult |= USER_SUPERVISOR_MASK;
+                PageDirectoryResult |= SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK;
             }
             PageDirectoryPointerTable[PageDirectoryPointerTableIndex] = PageDirectoryResult;
         }
@@ -340,8 +384,8 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
         }
     }
 
-    PageDirectory = (UINT64 *)PhysicalToVirtual(PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & PAGE_TABLE_ADDRESS_MASK);
-    if (0ULL == (PageDirectory[PageDirectoryIndex] & PRESENT_PAGE_MASK))
+    PageDirectory = (UINT64 *)PhysicalToVirtual(PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
+    if (0ULL == (PageDirectory[PageDirectoryIndex] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
     {
         if (TRUE == CreateIfMissing)
         {
@@ -350,11 +394,11 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
             {
                 goto Cleanup;
             }
-            MemorySet((VOID *)PhysicalToVirtual(PageTablePhysicalAddress), 0, PHYSICAL_MEMORY_PAGE_SIZE);
-            PageTableResult = PageTablePhysicalAddress | READ_WRITE_MASK | PRESENT_MASK;
+            MemorySet((VOID *)PhysicalToVirtual(PageTablePhysicalAddress), 0, SYSTEM_MEMORY_PAGE_SIZE);
+            PageTableResult = PageTablePhysicalAddress | SYSTEM_PAGING_ENTRY_READ_WRITE_MASK | SYSTEM_PAGING_ENTRY_PRESENT_MASK;
             if (TRUE == IsUserModePage)
             {
-                PageTableResult |= USER_SUPERVISOR_MASK;
+                PageTableResult |= SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK;
             }
             PageDirectory[PageDirectoryIndex] = PageTableResult;
         }
@@ -365,17 +409,17 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
         }
     }
 
-    PageTable = (UINT64 *)PhysicalToVirtual(PageDirectory[PageDirectoryIndex] & PAGE_TABLE_ADDRESS_MASK);
+    PageTable = (UINT64 *)PhysicalToVirtual(PageDirectory[PageDirectoryIndex] & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
 
     WalkResult->Entry = &PageTable[PageTableIndex];
-    WalkResult->PageLevel = VirtualMemoryPageLevelPageTable;
+    WalkResult->PageLevel = SystemPagingPageLevelPageTable;
 Cleanup:
     if (E_OK != Status)
     {
         if (NULL_PTR != WalkResult)
         {
             WalkResult->Entry = NULL_PTR;
-            WalkResult->PageLevel = VirtualMemoryPageLevelInvalid;
+            WalkResult->PageLevel = SystemPagingPageLevelInvalid;
         }
     }
 

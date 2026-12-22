@@ -70,7 +70,7 @@ VIRTUAL_ADDRESS API PhysicalToVirtual(PHYSICAL_ADDRESS PhysicalAddress)
     return PhysicalAddress + KernelDirectMappingVirtualOffset;
 }
 
-UINT64 API VirtualToPhysical(UINT64 VirtualAddress)
+PHYSICAL_ADDRESS API VirtualToPhysical(VIRTUAL_ADDRESS VirtualAddress)
 {
     return VirtualAddress - KernelDirectMappingVirtualOffset;
 }
@@ -79,7 +79,7 @@ KERNEL_BOOT_INFORMATION KernelBootInformation;
 
 STATUS API HigherHafKernelEntry(VOID)
 {
-    VIRTUAL_MEMORY_SPACE *KernelMemorySpace = NULL_PTR;
+    SYSTEM_VIRTUAL_MEMORY_SPACE *KernelMemorySpace = NULL_PTR;
     LOG_INFO(u"Hello from above\n");
     LOG_INFO(u"Current Address :%x", (UINT64)HigherHafKernelEntry);
     KernelDirectMappingVirtualOffset = MemoryBootStrapInformation.DirectMapBaseAddress;
@@ -228,7 +228,7 @@ STATUS API KernelEntry(KERNEL_ARGUMENTS *KernelArguments)
     LogRegisterConsumer(UartLogConsumer);
     LOG_INFO(u"\nWelcome To Bonta Operating Systems\n");
     RdtsPointer = KernelArguments->RootSystemDescriptorPointer;
-    MemoryBootStrapInformation.MemoryDescriptorRegions = (UINT64)KernelArguments->SystemMemory->MemoryDescriptors;
+    MemoryBootStrapInformation.MemoryDescriptorRegions = (PHYSICAL_ADDRESS)KernelArguments->SystemMemory->MemoryDescriptors;
     MemoryBootStrapInformation.MemoryDescriptorRegionCount = KernelArguments->SystemMemory->NumberOfMemoryDescriptors;
     SystemMemoryBootstrapSetupHigherHalfKernel(&MemoryBootStrapInformation);
 }

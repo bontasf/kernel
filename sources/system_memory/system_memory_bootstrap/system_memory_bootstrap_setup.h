@@ -17,24 +17,20 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef SYSYTEM_MEMORY_BOOTSTRAP_SETUP_H
-#define SYSYTEM_MEMORY_BOOTSTRAP_SETUP_H
+#ifndef _SYSTEM_MEMORY_BOOTSTRAP_SETUP_H_
+#define _SYSTEM_MEMORY_BOOTSTRAP_SETUP_H_
+
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
 
 #include "platform_types.h"
+#include "system_memory_types.h"
 
-typedef struct _SYSTEM_MEMORY_BOOTSTRAP_INFORMATION
-{
-    VIRTUAL_ADDRESS KernelBaseAddress;
-    VIRTUAL_ADDRESS DirectMapBaseAddress;
-    VIRTUAL_ADDRESS StackBaseAddress;
-    PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress;
-    PHYSICAL_ADDRESS MemoryDescriptorRegions;
-    UINT64 MemoryDescriptorRegionCount;
-    PHYSICAL_ADDRESS BootstapAllocatorReservedRegionStartAddress;
-    UINT64 BootstapAllocatorReservedNumberOfPages;
-} SYSTEM_MEMORY_BOOTSTRAP_INFORMATION;
-
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
 
 STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
 
-#endif /* SYSYTEM_MEMORY_BOOTSTRAP_SETUP_H */
+#endif /* _SYSTEM_MEMORY_BOOTSTRAP_SETUP_H_ */

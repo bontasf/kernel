@@ -17,15 +17,23 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef SYSYTEM_MEMORY_BOOTSTRAP_ALLOCATOR_H
-#define SYSYTEM_MEMORY_BOOTSTRAP_ALLOCATOR_H
+#ifndef _SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR_H_
+#define _SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR_H_
+
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
 
 #include "platform_types.h"
 
-STATUS API SystemMemoryBootstrapAllocatorInit(IN MEMORY_REGION_DESCRIPTOR *MemoryRegionDescriptor, IN UINT64 MemoryRegionDescriptorCount, IN UINT64 NumberOfPagesNeeded);
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
 
-STATUS API SystemMemoryBootstrapAllocatorTake(OUT UINT64 *StartAddress, IN UINT64 NumberOfPages);
+STATUS API SystemMemoryBootstrapAllocatorInit(IN MEMORY_REGION_DESCRIPTOR *MemoryRegionDescriptor, IN UINT64 MemoryRegionDescriptorCount, IN UINT64 PageCapacity);
 
-STATUS API SystemMemoryBootstrapAllocatorClose(OUT PHYSICAL_ADDRESS* BootstapAllocatorReservedRegionStartAddress, OUT UINT64 *BootstapAllocatorReservedRegionNumberOfPages);
+STATUS API SystemMemoryBootstrapAllocatorTake(OUT PHYSICAL_ADDRESS *StartAddress, IN UINT64 NumberOfPages);
 
-#endif /* SYSYTEM_MEMORY_BOOTSTRAP_ALLOCATOR_H */
+STATUS API SystemMemoryBootstrapAllocatorClose(OUT PHYSICAL_ADDRESS *ReservedRegionStartAddress, OUT UINT64 *ReservedRegionNumberOfPages);
+
+#endif /* _SYSTEM_MEMORY_BOOTSTRAP_ALLOCATOR_H_ */

@@ -40,27 +40,27 @@ VOID LogWarning(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...);
 VOID LogError(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...);
 
 #if LOG_LEVEL <= LOG_LEVEL_DEBUG
-#define LOG_DEBUG(Format, ...) LogDebug(MODULE_TAG, Format, ##__VA_ARGS__);
+#define LOG_DEBUG(...) LogDebug(MODULE_TAG, __VA_ARGS__);
 #else
-#define LOG_DEBUG(Format, ...)
+#define LOG_DEBUG(...)
 #endif
 
 #if LOG_LEVEL <= LOG_LEVEL_INFO
-#define LOG_INFO(Format, ...) LogInfo(MODULE_TAG, Format, ##__VA_ARGS__);
+#define LOG_INFO(...) LogInfo(MODULE_TAG, __VA_ARGS__);
 #else
-#define LOG_INFO(Format, ...)
+#define LOG_INFO(...)
 #endif
 
 #if LOG_LEVEL <= LOG_LEVEL_WARNING
-#define LOG_WARNING(Format, ...) LogWarning(MODULE_TAG, Format, ##__VA_ARGS__);
+#define LOG_WARNING(...) LogWarning(MODULE_TAG, __VA_ARGS__);
 #else
-#define LOG_WARNING(Format, ...)
+#define LOG_WARNING(...)
 #endif
 
 #if LOG_LEVEL <= LOG_LEVEL_ERROR
-#define LOG_ERROR(Format, ...) LogError(MODULE_TAG, Format, ##__VA_ARGS__);
+#define LOG_ERROR(...) LogError(MODULE_TAG, __VA_ARGS__);
 #else
-#define LOG_ERROR(Format, ...)
+#define LOG_ERROR(...)
 #endif
 
 #endif /* _SYSTEM_LOG_H_ */

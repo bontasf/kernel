@@ -20,23 +20,28 @@
 #ifndef _SYSTEM_PHYSICAL_MEMORY_H_
 #define _SYSTEM_PHYSICAL_MEMORY_H_
 
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
+
 #include "platform_types.h"
 #include "system_memory_types.h"
-#include "system_memory_bootstrap_setup.h"
 
-#define PHYSICAL_MEMORY_PAGE_SIZE 4096
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
 
 STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
 
-STATUS API SystemPhysicalMemoryAllocatePages(OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount);
+STATUS API SystemPhysicalMemoryAllocatePages(OUT PHYSICAL_ADDRESS *PhysicalAddress, IN CONST UINT64 PageCount);
 
-STATUS API SystemPhysicalMemoryAllocatePagesBelow4GiB(OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount);
+STATUS API SystemPhysicalMemoryAllocatePagesBelow4GiB(OUT PHYSICAL_ADDRESS *PhysicalAddress, IN CONST UINT64 PageCount);
 
-STATUS API SystemPhysicalMemoryFreePages(IN OUT UINT64 *PhysicalAddress);
+STATUS API SystemPhysicalMemoryFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddress);
 
-STATUS API SystemPhysicalMemoryIncreaseReferenceCount(UINT64 PhysicalAddress);
+STATUS API SystemPhysicalMemoryIncreaseReferenceCount(IN PHYSICAL_ADDRESS PhysicalAddress);
 
-STATUS API SystemPhysicalMemoryDecreaseReferenceCount(UINT64 PhysicalAddress);
+STATUS API SystemPhysicalMemoryDecreaseReferenceCount(IN PHYSICAL_ADDRESS PhysicalAddress);
 
 STATUS API SystemPhysicalMemoryAllocatePool(OUT VOID **Buffer, IN CONST UINT64 Size);
 
