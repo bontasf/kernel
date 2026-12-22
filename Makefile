@@ -18,7 +18,12 @@
 .POSIX:
 .PHONY: build clean
 
+COMPILER ?= llvm
+
+include toolchain/$(COMPILER).mk
+
 INCLUDE_DIRS = -Isources/kernel_arguments \
+			   -Isources/kernel_image \
 			   -Isources/system_memory/system_memory_bootstrap/system_memory_bootstrap_allocator \
           	   -Isources/system_memory/system_memory_bootstrap \
 			   -Isources/system_memory/system_paging \
@@ -89,44 +94,32 @@ SOURCES = sources/kernel.c \
 		  sources/msr/msr.c \
 		  ../utils/utils.c
 
-OBJS = $(SOURCES:.c=.o)
-DEPENDENCIES = $(SOURCES:.c=.d)
+OUTPUT_DIRECTORY = out/$(COMPILER)
+
+OBJECTS = $(patsubst %.c,$(OUTPUT_DIRECTORY)/%.o,$(subst ../,shared/,$(SOURCES)))
+DEPENDENCIES = $(OBJECTS:.o=.d)
 
 BUILD_TARGET = Kernel.bin
+LINK_TARGET = $(OUTPUT_DIRECTORY)/$(BUILD_TARGET)
 
-CC = clang
+build: $(LINK_TARGET)
+	mkdir -p build
+	cp $(LINK_TARGET) build/$(BUILD_TARGET)
 
-LD = ld
+$(LINK_TARGET): $(OBJECTS) toolchain/kernel.ld
+	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)
 
-LDFLAGS = \
-	-fPIE \
-	-e KernelEntry \
-	-nostdlib
+$(OBJECTS): toolchain/$(COMPILER).mk
 
-
-CFLAGS = \
-	-std=c17 \
-	-fPIE \
-	-MMD \
-	-Wall \
-	-Wextra \
-	-Wpedantic \
-	-mno-red-zone \
-	-mgeneral-regs-only \
-	-ffreestanding
-
-build: $(BUILD_TARGET)
-
-$(BUILD_TARGET): $(OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(OBJS)
-	rm -rf build
-	mkdir build
-	mv $(BUILD_TARGET) build/$(BUILD_TARGET)
-
-%.o: %.c
+$(OUTPUT_DIRECTORY)/shared/%.o: ../%.c
+	mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE_DIRS) -c $< -o $@
 
--include $(DEPENDS)
+$(OUTPUT_DIRECTORY)/%.o: %.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE_DIRS) -c $< -o $@
+
+-include $(DEPENDENCIES)
 
 clean:
-	rm -rf build $(BUILD_TARGET) $(OBJS) $(DEPENDENCIES)
+	rm -rf build out
