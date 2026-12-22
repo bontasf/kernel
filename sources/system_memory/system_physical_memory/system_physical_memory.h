@@ -22,12 +22,15 @@
 
 #include "platform_types.h"
 #include "system_memory_types.h"
+#include "system_memory_bootstrap_setup.h"
 
 #define PHYSICAL_MEMORY_PAGE_SIZE 4096
 
-STATUS API SystemPhysicalMemoryInit(IN SYSTEM_MEMORY *SystemMemory);
+STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
 
 STATUS API SystemPhysicalMemoryAllocatePages(OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount);
+
+STATUS API SystemPhysicalMemoryAllocatePagesBelow4GiB(OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount);
 
 STATUS API SystemPhysicalMemoryFreePages(IN OUT UINT64 *PhysicalAddress);
 

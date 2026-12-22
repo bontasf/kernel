@@ -72,13 +72,6 @@ static VOID API InitVirtualMemorySpaceSlab(IN OUT VIRTUAL_MEMORY_SPACE_SLAB* Sla
 
 static BOOLEAN API IsUserspaceAddress(CONST UINT64 VirtualAddress);
 
-extern STATUS API HigherHafKernelEntry(VOID);
-
-UINT64 KernelBaseAddress = 0;
-
-extern UINT64 KernelDirectMappingVirtualOffset;
-extern STATUS API SystemPhysicalMemoryInternalVirtualSwitch(UINT64 VirtualBase);
-
 static VIRTUAL_MEMORY_SPACE_SLAB *VirtualMemorySpaceSlab;
 
 STATUS API SystemVirtualMemoryInit(IN SYSTEM_MEMORY *SystemMemory)

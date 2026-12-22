@@ -65,7 +65,7 @@ static VOID API UartLogConsumer(CONST CHAR16* Message, CONST UINT32 Color)
 
 UINT64 KernelDirectMappingVirtualOffset = 0;
 
-UINT64 API PhysicalToVirtual(UINT64 PhysicalAddress)
+VIRTUAL_ADDRESS API PhysicalToVirtual(PHYSICAL_ADDRESS PhysicalAddress)
 {
     return PhysicalAddress + KernelDirectMappingVirtualOffset;
 }
@@ -82,6 +82,11 @@ STATUS API HigherHafKernelEntry(VOID)
 {
     LOG_INFO(u"Hello from above\n");
     LOG_INFO(u"Current Address :%x", (UINT64)HigherHafKernelEntry);
+    KernelDirectMappingVirtualOffset = MemoryBootStrapInformation.DirectMapBaseAddress;
+    if (E_OK != SystemPhysicalMemoryInit(&MemoryBootStrapInformation))
+    {
+        while(1);
+    }
 
     UINT8 *Buffer = (UINT8 *)&SystemConfigurationTable;
 

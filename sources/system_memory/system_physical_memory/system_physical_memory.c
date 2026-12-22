@@ -28,6 +28,18 @@
 
 #define PAGE_FRAME_METADATA_RESERVED_FLAG (1ULL << 0ULL)
 #define PAGE_FRAME_METADATA_USED_FLAG (1ULL << 1ULL)
+#define PHYSICAL_MEMORY_LOW_ZONE_END_PAGE   (1ULL << 20ULL)   /* 4 GiB: the 32-bit DMA limit */
+
+#define TRAMPOLINE_MAX_ADDRESS (1 * 1024 * 1024)
+
+extern VIRTUAL_ADDRESS API PhysicalToVirtual(PHYSICAL_ADDRESS PhysicalAddress);
+
+typedef enum _PHYSICAL_MEMORY_ZONE
+{
+    PhysicalMemoryZoneLow,      /* below 4 GiB */
+    PhysicalMemoryZoneHigh,     /* 4 GiB and above */
+    PhysicalMemoryZoneCount
+} PHYSICAL_MEMORY_ZONE;
 
 typedef struct _PAGE_FRAME_METADATA PAGE_FRAME_METADATA;
 
@@ -41,43 +53,56 @@ typedef struct _PAGE_FRAME_METADATA
     UINT32 Rfu;
 } PAGE_FRAME_METADATA;
 
+COMPILE_ASSERT((1ULL << (HIGHEST_ORDER - 1)) <= PHYSICAL_MEMORY_LOW_ZONE_END_PAGE, BUDDY_BLOCK_FITS_IN_ZONE);
+
 static PAGE_FRAME_METADATA* PageFrameMetadata = NULL_PTR;
 static UINT64 TotalNumberOfPages = 0;
+static UINT64 TrampolinePhysicalAddress = 0;
 
-static PAGE_FRAME_METADATA *OrderFreeList[HIGHEST_ORDER] = { NULL_PTR };
-
-extern KERNEL_BOOT_INFORMATION KernelBootInformation;
-
-static BOOLEAN IsIdentityMapDisabled = FALSE;
+static PAGE_FRAME_METADATA *OrderFreeList[PhysicalMemoryZoneCount][HIGHEST_ORDER];
 
 static VOID API InsertOrder(UINT64 PageIndex, UINT8 Order);
 static VOID API ProcessFreeRun(UINT64 FirstFreePage, UINT64 PageCount);
 static VOID API RemoveFreeBlock(UINT64 PageIndex, UINT8 Order);
 static VOID API MergeFreeBlock(UINT64 PageIndex);
+static STATUS API SystemPhysicalMemoryAllocatePagesFromZone(IN PHYSICAL_MEMORY_ZONE MemoryZone, OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount);
 
-STATUS API SystemPhysicalMemoryInit(IN SYSTEM_MEMORY *SystemMemory)
+STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
     STATUS Status = E_OK;
     UINT64 PageFrameMetadataNumberOfPages = 0;
     UINT64 PageFrameMetadataPhysicalAddress = 0;
+    MEMORY_REGION_DESCRIPTOR *MemoryDescriptors = NULL_PTR;
+    MEMORY_REGION_DESCRIPTOR *MemoryDescriptor = NULL_PTR;
+    UINT64 MemoryDescriptorStartAddress = 0;
+    UINT64 MemoryDescriptorPageCount = 0;
 
     TotalNumberOfPages = 0;
-    IsIdentityMapDisabled = FALSE;
 
-    if (NULL_PTR == SystemMemory)
+    if (NULL_PTR == BootstrapInformation)
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    for (UINT64 OrderIndex = 0; OrderIndex < HIGHEST_ORDER; ++OrderIndex)
+    if (0 == BootstrapInformation->MemoryDescriptorRegions)
     {
-        OrderFreeList[OrderIndex] = NULL_PTR;
+        Status = E_NOT_OK;
+        goto Cleanup;
     }
 
-    for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < SystemMemory->NumberOfMemoryDescriptors; ++MemoryDescriptorIndex)
+    for (UINT64 MemoryZoneIndex = 0; MemoryZoneIndex < PhysicalMemoryZoneCount; MemoryZoneIndex ++)
     {
-        MEMORY_REGION_DESCRIPTOR *MemoryDescriptor = &SystemMemory->MemoryDescriptors[MemoryDescriptorIndex];
+        for (UINT64 OrderIndex = 0; OrderIndex < HIGHEST_ORDER; ++OrderIndex)
+        {
+            OrderFreeList[MemoryZoneIndex][OrderIndex] = NULL_PTR;
+        }
+    }
+
+    MemoryDescriptors = (MEMORY_REGION_DESCRIPTOR *)PhysicalToVirtual(BootstrapInformation->MemoryDescriptorRegions);
+    for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < BootstrapInformation->MemoryDescriptorRegionCount; ++MemoryDescriptorIndex)
+    {
+        MemoryDescriptor = &MemoryDescriptors[MemoryDescriptorIndex];
         if (TotalNumberOfPages < ((MemoryDescriptor->PhysicalStart / PHYSICAL_MEMORY_PAGE_SIZE) + MemoryDescriptor->PageCount))
         {
             TotalNumberOfPages = ((MemoryDescriptor->PhysicalStart / PHYSICAL_MEMORY_PAGE_SIZE) + MemoryDescriptor->PageCount);
@@ -85,14 +110,47 @@ STATUS API SystemPhysicalMemoryInit(IN SYSTEM_MEMORY *SystemMemory)
     }
 
     PageFrameMetadataNumberOfPages = (TotalNumberOfPages * sizeof(PAGE_FRAME_METADATA) + PHYSICAL_MEMORY_PAGE_SIZE - 1) / PHYSICAL_MEMORY_PAGE_SIZE;
-    for (UINT64 MemoryDescriptorIndex = 0; (MemoryDescriptorIndex < SystemMemory->NumberOfMemoryDescriptors) && (0 == PageFrameMetadataPhysicalAddress); ++MemoryDescriptorIndex)
+    for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < BootstrapInformation->MemoryDescriptorRegionCount; ++MemoryDescriptorIndex)
     {
-        MEMORY_REGION_DESCRIPTOR *MemoryDescriptor = &SystemMemory->MemoryDescriptors[MemoryDescriptorIndex];
+        MemoryDescriptor = &MemoryDescriptors[MemoryDescriptorIndex];
         if (MemoryDescriptor->Type == MemoryUsable)
         {
-            if ((PageFrameMetadataNumberOfPages <= MemoryDescriptor->PageCount) && (0 != MemoryDescriptor->PhysicalStart))
+            /**
+             * @todo Check if there would still be space after the bootstrap infromation to allocate one trampoline page
+             */
+            if ((0 == TrampolinePhysicalAddress) && 
+                (MemoryDescriptor->PhysicalStart < TRAMPOLINE_MAX_ADDRESS) &&
+                (MemoryDescriptor->PhysicalStart != BootstrapInformation->BootstapAllocatorReservedRegionStartAddress))
             {
-                PageFrameMetadataPhysicalAddress = MemoryDescriptor->PhysicalStart;
+                if (0 == MemoryDescriptor->PhysicalStart)
+                {
+                    TrampolinePhysicalAddress = 0x1000;
+                }
+                else
+                {
+                    TrampolinePhysicalAddress = MemoryDescriptor->PhysicalStart;
+                }
+            }
+            else
+            {
+                if (MemoryDescriptor->PhysicalStart == BootstrapInformation->BootstapAllocatorReservedRegionStartAddress)
+                {
+                    MemoryDescriptorStartAddress = MemoryDescriptor->PhysicalStart + BootstrapInformation->BootstapAllocatorReservedNumberOfPages * PHYSICAL_MEMORY_PAGE_SIZE;
+                    MemoryDescriptorPageCount = MemoryDescriptor->PageCount - BootstrapInformation->BootstapAllocatorReservedNumberOfPages;
+                }
+                else
+                {
+                    MemoryDescriptorStartAddress = MemoryDescriptor->PhysicalStart;
+                    MemoryDescriptorPageCount = MemoryDescriptor->PageCount;
+                }
+                
+                if ((PageFrameMetadataNumberOfPages <= MemoryDescriptorPageCount) && (0 != MemoryDescriptorStartAddress))
+                {
+                    if (PageFrameMetadataPhysicalAddress < MemoryDescriptorStartAddress)
+                    {
+                        PageFrameMetadataPhysicalAddress = MemoryDescriptorStartAddress;
+                    }
+                }
             }
         }
     }
@@ -103,16 +161,22 @@ STATUS API SystemPhysicalMemoryInit(IN SYSTEM_MEMORY *SystemMemory)
         goto Cleanup;
     }
 
-    PageFrameMetadata = (PAGE_FRAME_METADATA *)PageFrameMetadataPhysicalAddress;
+    if (0 == TrampolinePhysicalAddress)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    PageFrameMetadata = (PAGE_FRAME_METADATA *)PhysicalToVirtual(PageFrameMetadataPhysicalAddress);
     MemorySet(PageFrameMetadata, 0, PageFrameMetadataNumberOfPages * PHYSICAL_MEMORY_PAGE_SIZE);
     for (UINT64 PageIndex = 0 ; PageIndex < TotalNumberOfPages ; PageIndex ++)
     {
         PageFrameMetadata[PageIndex].Flags |= PAGE_FRAME_METADATA_RESERVED_FLAG;
     }
 
-    for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < SystemMemory->NumberOfMemoryDescriptors; ++MemoryDescriptorIndex)
+    for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < BootstrapInformation->MemoryDescriptorRegionCount; ++MemoryDescriptorIndex)
     {
-        MEMORY_REGION_DESCRIPTOR *MemoryDescriptor = &SystemMemory->MemoryDescriptors[MemoryDescriptorIndex];
+        MemoryDescriptor = &MemoryDescriptors[MemoryDescriptorIndex];
         if ((MemoryDescriptor->Type == MemoryUsable) && (MemoryDescriptor->PageCount > 0))
         {
             UINT64 FirstPageIndex = MemoryDescriptor->PhysicalStart / PHYSICAL_MEMORY_PAGE_SIZE;
@@ -129,6 +193,16 @@ STATUS API SystemPhysicalMemoryInit(IN SYSTEM_MEMORY *SystemMemory)
     {
         PageFrameMetadata[FirstPageFrameMetadata + PageIndex].Flags |= PAGE_FRAME_METADATA_RESERVED_FLAG;
     }
+
+    /* Mark Bootstrap Memory as reserved */
+    UINT64 FirstBootstrapMemoryPage = (BootstrapInformation->BootstapAllocatorReservedRegionStartAddress / PHYSICAL_MEMORY_PAGE_SIZE);
+    for (UINT64 PageIndex = 0; PageIndex < BootstrapInformation->BootstapAllocatorReservedNumberOfPages; PageIndex ++)
+    {
+        PageFrameMetadata[FirstBootstrapMemoryPage + PageIndex].Flags |= PAGE_FRAME_METADATA_RESERVED_FLAG;
+    }
+
+    /* Mark trampoline Memory as reserved */
+    PageFrameMetadata[TrampolinePhysicalAddress / PHYSICAL_MEMORY_PAGE_SIZE].Flags |= PAGE_FRAME_METADATA_RESERVED_FLAG;
 
     /* Mark Zero Page as reserved (NULL_PTR protection) */
     PageFrameMetadata[0].Flags |= PAGE_FRAME_METADATA_RESERVED_FLAG;
@@ -172,10 +246,6 @@ STATUS API SystemPhysicalMemoryAllocatePages(OUT UINT64 *PhysicalAddress, IN CON
 {
     STATUS Status = E_OK;
     UINT64 PhysicalAddressResult = 0;
-    UINT64 PageIndex = 0;
-    UINT8 AllocatedOrder = 0;
-    UINT8 FoundOrder = 0;
-    PAGE_FRAME_METADATA *PageIndexFrameMetadata = NULL_PTR;
 
     if (NULL_PTR == PhysicalAddress)
     {
@@ -195,50 +265,62 @@ STATUS API SystemPhysicalMemoryAllocatePages(OUT UINT64 *PhysicalAddress, IN CON
         goto Cleanup;
     }
 
-    AllocatedOrder = CeilLog2(PageCount);
-    FoundOrder = AllocatedOrder;
-
-    if (AllocatedOrder >= HIGHEST_ORDER)
+    Status = SystemPhysicalMemoryAllocatePagesFromZone(PhysicalMemoryZoneHigh, &PhysicalAddressResult, PageCount);
+    if (E_OK != Status)
     {
-        Status = E_NOT_OK;
-        goto Cleanup;
+        Status = SystemPhysicalMemoryAllocatePagesFromZone(PhysicalMemoryZoneLow, &PhysicalAddressResult, PageCount);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
     }
-
-    while ((FoundOrder < HIGHEST_ORDER) && (NULL_PTR == OrderFreeList[FoundOrder]))
-    {
-        FoundOrder++;
-    }
-
-    if (HIGHEST_ORDER == FoundOrder)
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    /* Remove from Order Free List */
-    PageIndexFrameMetadata = OrderFreeList[FoundOrder];
-    OrderFreeList[FoundOrder] = OrderFreeList[FoundOrder]->Next;
-    PageIndexFrameMetadata->Next = NULL_PTR;
-    PageIndex = (UINT64)(PageIndexFrameMetadata - PageFrameMetadata);
-
-    /* Add remaning memory back into the Order Free List */
-    while (FoundOrder > AllocatedOrder)
-    {
-        FoundOrder --;
-        InsertOrder(PageIndex + (1ULL << FoundOrder), FoundOrder);
-    }
-
-    PageIndexFrameMetadata->Flags |= PAGE_FRAME_METADATA_USED_FLAG;
-    PageIndexFrameMetadata->Order = AllocatedOrder;
-    PageIndexFrameMetadata->ReferenceCount = 1;
-
-    PhysicalAddressResult = PageIndex * PHYSICAL_MEMORY_PAGE_SIZE;
     *PhysicalAddress = PhysicalAddressResult;
 
 Cleanup:
     if (E_OK != Status)
     {
-        if (NULL_PTR != *PhysicalAddress)
+        if (NULL_PTR != PhysicalAddress)
+        {
+            *PhysicalAddress = 0;
+        }
+    }
+    return Status;
+}
+
+STATUS API SystemPhysicalMemoryAllocatePagesBelow4GiB(OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount)
+{
+    STATUS Status = E_OK;
+    UINT64 PhysicalAddressResult = 0;
+
+    if (NULL_PTR == PhysicalAddress)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (0ULL != *PhysicalAddress)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (0ULL == PageCount)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    Status = SystemPhysicalMemoryAllocatePagesFromZone(PhysicalMemoryZoneLow, &PhysicalAddressResult, PageCount);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+    *PhysicalAddress = PhysicalAddressResult;
+
+Cleanup:
+    if (E_OK != Status)
+    {
+        if (NULL_PTR != PhysicalAddress)
         {
             *PhysicalAddress = 0;
         }
@@ -385,10 +467,14 @@ STATUS API SystemPhysicalMemoryDecreaseReferenceCount(UINT64 PhysicalAddress)
         goto Cleanup;
     }
 
-    PageFrameMetadata[PageIndex].ReferenceCount--;
-    if (0 == PageFrameMetadata[PageIndex].ReferenceCount)
+    
+    if (1 == PageFrameMetadata[PageIndex].ReferenceCount)
     {
         SystemPhysicalMemoryFreePages(&PhysicalAddress);
+    }
+    else
+    {
+        PageFrameMetadata[PageIndex].ReferenceCount--;
     }
 
 Cleanup:
@@ -419,46 +505,17 @@ STATUS API SystemPhysicalMemoryFreePool(IN OUT VOID **Buffer, IN CONST UINT64 Si
     return SystemPhysicalMemoryFreePages((UINT64 *)Buffer);
 }
 
-STATUS API SystemPhysicalMemoryInternalVirtualSwitch(UINT64 VirtualBase)
-{
-    STATUS Status = E_OK;
-
-    if (TRUE == IsIdentityMapDisabled)
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    for (UINT8 OrderIndex = 0; OrderIndex < HIGHEST_ORDER; OrderIndex ++)
-    {
-        if (NULL_PTR != OrderFreeList[OrderIndex])
-        {
-            OrderFreeList[OrderIndex] = (PAGE_FRAME_METADATA *)(((UINT64)OrderFreeList[OrderIndex]) + VirtualBase);
-        }
-    }
-
-    for (UINT64 PageIndex = 0; PageIndex < TotalNumberOfPages; PageIndex ++)
-    {
-        if (NULL_PTR != PageFrameMetadata[PageIndex].Next)
-        {
-            PageFrameMetadata[PageIndex].Next = (PAGE_FRAME_METADATA *)(((UINT64)PageFrameMetadata[PageIndex].Next) + VirtualBase);
-        }
-    }
-
-    PageFrameMetadata = (PAGE_FRAME_METADATA *)(((UINT64)PageFrameMetadata) + VirtualBase);
-    IsIdentityMapDisabled = TRUE;
-    LOG_DEBUG(u"Ready for hhdm");
-
-Cleanup:
-    return Status;
-}
-
 static VOID API InsertOrder(UINT64 PageIndex, UINT8 Order)
 {
     PAGE_FRAME_METADATA *PageIndexFrameMetadata = &PageFrameMetadata[PageIndex];
+    PHYSICAL_MEMORY_ZONE MemoryZone = PhysicalMemoryZoneLow;
+    if (PageIndex >= PHYSICAL_MEMORY_LOW_ZONE_END_PAGE)
+    {
+        MemoryZone = PhysicalMemoryZoneHigh;
+    }
     PageIndexFrameMetadata->Order = Order;
-    PageIndexFrameMetadata->Next = OrderFreeList[Order];
-    OrderFreeList[Order] = PageIndexFrameMetadata;
+    PageIndexFrameMetadata->Next = OrderFreeList[MemoryZone][Order];
+    OrderFreeList[MemoryZone][Order] = PageIndexFrameMetadata;
 }
 
 static VOID API ProcessFreeRun(UINT64 FirstFreePage, UINT64 PageCount)
@@ -491,7 +548,12 @@ static VOID API ProcessFreeRun(UINT64 FirstFreePage, UINT64 PageCount)
 
 static VOID API RemoveFreeBlock(UINT64 PageIndex, UINT8 Order)
 {
-    PAGE_FRAME_METADATA *PageIndexFrameMetadata = OrderFreeList[Order];
+    PHYSICAL_MEMORY_ZONE MemoryZone = PhysicalMemoryZoneLow;
+    if (PageIndex >= PHYSICAL_MEMORY_LOW_ZONE_END_PAGE)
+    {
+        MemoryZone = PhysicalMemoryZoneHigh;
+    }
+    PAGE_FRAME_METADATA *PageIndexFrameMetadata = OrderFreeList[MemoryZone][Order];
     if (NULL_PTR == PageIndexFrameMetadata)
     {
         return;
@@ -499,7 +561,7 @@ static VOID API RemoveFreeBlock(UINT64 PageIndex, UINT8 Order)
 
     if (PageIndex == (UINT64)(PageIndexFrameMetadata - PageFrameMetadata))
     {
-        OrderFreeList[Order] = PageIndexFrameMetadata->Next;
+        OrderFreeList[MemoryZone][Order] = PageIndexFrameMetadata->Next;
         PageIndexFrameMetadata->Next = NULL_PTR;
         return;
     }
@@ -549,4 +611,82 @@ static VOID API MergeFreeBlock(UINT64 PageIndex)
     }
 
     InsertOrder(PageIndex, CurrentOrder);
+}
+
+static STATUS API SystemPhysicalMemoryAllocatePagesFromZone(IN PHYSICAL_MEMORY_ZONE MemoryZone, OUT UINT64 *PhysicalAddress, IN CONST UINT64 PageCount)
+{
+    STATUS Status = E_OK;
+    UINT64 PhysicalAddressResult = 0;
+    UINT64 PageIndex = 0;
+    UINT8 AllocatedOrder = 0;
+    UINT8 FoundOrder = 0;
+    PAGE_FRAME_METADATA *PageIndexFrameMetadata = NULL_PTR;
+
+    if (NULL_PTR == PhysicalAddress)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (0ULL != *PhysicalAddress)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if (0ULL == PageCount)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    AllocatedOrder = CeilLog2(PageCount);
+    FoundOrder = AllocatedOrder;
+
+    if (AllocatedOrder >= HIGHEST_ORDER)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    while ((FoundOrder < HIGHEST_ORDER) && (NULL_PTR == OrderFreeList[MemoryZone][FoundOrder]))
+    {
+        FoundOrder++;
+    }
+
+    if (HIGHEST_ORDER == FoundOrder)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    /* Remove from Order Free List */
+    PageIndexFrameMetadata = OrderFreeList[MemoryZone][FoundOrder];
+    OrderFreeList[MemoryZone][FoundOrder] = OrderFreeList[MemoryZone][FoundOrder]->Next;
+    PageIndexFrameMetadata->Next = NULL_PTR;
+    PageIndex = (UINT64)(PageIndexFrameMetadata - PageFrameMetadata);
+
+    /* Add remaning memory back into the Order Free List */
+    while (FoundOrder > AllocatedOrder)
+    {
+        FoundOrder --;
+        InsertOrder(PageIndex + (1ULL << FoundOrder), FoundOrder);
+    }
+
+    PageIndexFrameMetadata->Flags |= PAGE_FRAME_METADATA_USED_FLAG;
+    PageIndexFrameMetadata->Order = AllocatedOrder;
+    PageIndexFrameMetadata->ReferenceCount = 1;
+
+    PhysicalAddressResult = PageIndex * PHYSICAL_MEMORY_PAGE_SIZE;
+    *PhysicalAddress = PhysicalAddressResult;
+
+Cleanup:
+    if (E_OK != Status)
+    {
+        if (NULL_PTR != PhysicalAddress)
+        {
+            *PhysicalAddress = 0;
+        }
+    }
+    return Status;
 }
