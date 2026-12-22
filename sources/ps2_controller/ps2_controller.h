@@ -24,6 +24,6 @@
 
 STATUS API PS2ControllerInit(VOID);
 
-STATUS API NO_CALLER_SAVED_REGISTERS PS2ControllerReadData(UINT8 *Data);
+STATUS API PS2ControllerReadData(UINT8 *Data);
 
 #endif /* _PS2_CONTROLLER_H_ */

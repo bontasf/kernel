@@ -18,6 +18,9 @@
  */
 
 #include "interrupt_descriptor_table.h"
+#include "system_log.h"
+
+#define MODULE_TAG u"INTERRUPT_DESCRIPTOR_TABLE"
 
 #define TYPE_ATTRIBUTES_TRAP 0x8F
 #define TYPE_ATTRIBUTES_INTERRUPT 0x8E
@@ -45,8 +48,9 @@ typedef struct _INTERRUPT_DECRIPTOR_TABLE_REGISTER
 } PACKED INTERRUPT_DECRIPTOR_TABLE_REGISTER;
 
 static VOID INTERRUPT DefaultExceptionHandler(INTERRUPT_FRAME *InterruptFrame);
-static VOID INTERRUPT DefaultExceptionHandlerErrorCode(INTERRUPT_FRAME *InterruptFrame, UINT64 ErrorCode);
+static VOID INTERRUPT REALIGN_STACK DefaultExceptionHandlerErrorCode(INTERRUPT_FRAME *InterruptFrame, UINT64 ErrorCode);
 static VOID INTERRUPT DefaultInterruptHandler(INTERRUPT_FRAME *InterruptFrame);
+static VOID NORETURN DefaultExceptionHalt(VOID);
 
 static INTERRUPT_DESCRIPTOR InterruptDescriptors[256];
 static INTERRUPT_DECRIPTOR_TABLE_REGISTER InterruptDescriptorRegister;
@@ -95,16 +99,28 @@ STATUS API InterruptDescriptorTableSetISR(IN CONST UINT8 IsrNumber, IN CONST UIN
 
 static VOID INTERRUPT DefaultExceptionHandler(INTERRUPT_FRAME *InterruptFrame)
 {
-    (VOID) InterruptFrame;
+    LOG_ERROR(u"Unexpected exception, RIP: %x", InterruptFrame->Rip);
+    DefaultExceptionHalt();
 }
 
-static VOID INTERRUPT DefaultExceptionHandlerErrorCode(INTERRUPT_FRAME *InterruptFrame, UINT64 ErrorCode)
+static VOID INTERRUPT REALIGN_STACK DefaultExceptionHandlerErrorCode(INTERRUPT_FRAME *InterruptFrame, UINT64 ErrorCode)
 {
-    (VOID) InterruptFrame;
-    (VOID) ErrorCode;
+    LOG_ERROR(u"Unexpected exception, RIP: %x, error code: %x", InterruptFrame->Rip, ErrorCode);
+    DefaultExceptionHalt();
 }
 
 static VOID INTERRUPT DefaultInterruptHandler(INTERRUPT_FRAME *InterruptFrame)
 {
     (VOID) InterruptFrame;
+}
+
+static VOID NORETURN DefaultExceptionHalt(VOID)
+{
+    ASM(
+        "cli\n\t"
+        "1:\n\t"
+        "hlt\n\t"
+        "jmp 1b\n\t"
+    );
+    __builtin_unreachable();
 }

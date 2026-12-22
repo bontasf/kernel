@@ -62,7 +62,7 @@ static void UartWriteChar(CHAR8 Character)
     PortWriteByte(COM1, Character);
 }
 
-void API NO_CALLER_SAVED_REGISTERS UartWriteString(CONST CHAR16 *InputString)
+void API UartWriteString(CONST CHAR16 *InputString)
 {
     while (*InputString)
     {
@@ -72,7 +72,7 @@ void API NO_CALLER_SAVED_REGISTERS UartWriteString(CONST CHAR16 *InputString)
     }
 }
 
-void API NO_CALLER_SAVED_REGISTERS UartWriteHex(UINT64 Value)
+void API UartWriteHex(UINT64 Value)
 {
     CONST CHAR8* HexMap = "0123456789ABCDEF";
     for (int i = 60; i >= 0; i -= 4)

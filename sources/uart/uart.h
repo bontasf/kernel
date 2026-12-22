@@ -24,8 +24,8 @@
 
 void UartInit(void);
 
-void API NO_CALLER_SAVED_REGISTERS UartWriteString(CONST CHAR16 *InputString);
+void API UartWriteString(CONST CHAR16 *InputString);
 
-void API NO_CALLER_SAVED_REGISTERS UartWriteHex(UINT64 Value);
+void API UartWriteHex(UINT64 Value);
 
 #endif /* _UART_H_ */

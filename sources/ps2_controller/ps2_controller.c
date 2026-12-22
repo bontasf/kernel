@@ -92,7 +92,7 @@ STATUS API PS2ControllerInit(VOID)
     return E_OK;
 }
 
-STATUS API NO_CALLER_SAVED_REGISTERS PS2ControllerReadData(UINT8 *Data)
+STATUS API PS2ControllerReadData(UINT8 *Data)
 {
     PortReadByte(PS2_CONTROLLER_DATA_PORT, Data);
 

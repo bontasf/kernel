@@ -263,6 +263,12 @@ STATUS API SystemPagingQuery
     }
 
     WalkEntry = *WalkResult.Entry;
+    if (0 == (WalkEntry & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
     if (NULL_PTR != PhysicalAddress)
     {
         *PhysicalAddress = WalkEntry & SYSTEM_PAGING_ENTRY_ADDRESS_MASK;

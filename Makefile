@@ -31,6 +31,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_log \
 			   -Isources/global_descriptor_table \
 			   -Isources/interrupt_descriptor_table \
+			   -Isources/exception_handler \
 			   -Isources/port \
 			   -Isources/io_apic \
 			   -Isources/acpi2_parser \
@@ -63,6 +64,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_log/system_log.c \
 		  sources/global_descriptor_table/global_descriptor_table.c \
 		  sources/interrupt_descriptor_table/interrupt_descriptor_table.c \
+		  sources/exception_handler/exception_handler.c \
 		  sources/system_calls/system_calls.c \
 		  sources/keyboard_controller/keyboard_controller.c \
 		  sources/keyboard_scan_code/keyboard_scan_code_set_1.c \
@@ -110,6 +112,7 @@ CFLAGS = \
 	-Wextra \
 	-Wpedantic \
 	-mno-red-zone \
+	-mgeneral-regs-only \
 	-ffreestanding
 
 build: $(BUILD_TARGET)

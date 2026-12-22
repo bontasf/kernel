@@ -46,7 +46,7 @@ STATUS API LocalApicInitialize(UINT64 BaseAddress)
     return E_OK;
 }
 
-STATUS API NO_CALLER_SAVED_REGISTERS LocalApicSendEndOfInterrupt(UINT32 InterruptNumber)
+STATUS API LocalApicSendEndOfInterrupt(UINT32 InterruptNumber)
 {
     LOG_DEBUG(u"Sending end of interrupt for :%x", InterruptNumber);
     *(volatile UINT32 *)(LocalApicAddress + END_OF_INTERRUPT_OFFSET) = InterruptNumber;
