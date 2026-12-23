@@ -357,6 +357,40 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemVirtualMemoryGetPageMapLevel4PhysicalAddress
+(
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    OUT PHYSICAL_ADDRESS *PageMapLevel4PhysicalAddress
+)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemVirtualMemoryCheckSpace(u"GetPageMapLevel4PhysicalAddress", VirtualMemorySpace);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"GetPageMapLevel4PhysicalAddress: root table output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"GetPageMapLevel4PhysicalAddress: root table output is not 0 on entry: %x", *PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    *PageMapLevel4PhysicalAddress = VirtualMemorySpace->PageMapLevel4PhysicalAddress;
+
+Cleanup:
+    return Status;
+}
+
 STATUS API SystemVirtualMemoryMapPages
 (
     IN SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,

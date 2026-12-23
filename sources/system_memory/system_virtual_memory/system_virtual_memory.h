@@ -57,6 +57,12 @@ STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **
 
 STATUS API SystemVirtualMemorySwitchSpace(IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
 
+STATUS API SystemVirtualMemoryGetPageMapLevel4PhysicalAddress
+(
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    OUT PHYSICAL_ADDRESS *PageMapLevel4PhysicalAddress
+);
+
 STATUS API SystemVirtualMemoryMapPages
 (
     IN SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
