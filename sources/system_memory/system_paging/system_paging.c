@@ -67,6 +67,7 @@ typedef struct _SYSTEM_PAGING_WALK_RESULT
 {
     UINT64 *Entry;
     SYSTEM_PAGING_PAGE_LEVEL PageLevel;
+    BOOLEAN IsUserReachable;
 } SYSTEM_PAGING_WALK_RESULT;
 
 /***************************************************************************************************
@@ -90,7 +91,7 @@ static STATUS API SystemPagingNextTable
 (
     IN OUT UINT64 *Entry,
     IN BOOLEAN CreateIfMissing,
-    IN BOOLEAN IsUserModePage,
+    IN BOOLEAN IsLowerHalf,
     OUT UINT64 **Table,
     IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
@@ -101,7 +102,6 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
     IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
     IN VIRTUAL_ADDRESS VirtualAddress,
     IN BOOLEAN CreateIfMissing,
-    IN BOOLEAN IsUserModePage,
     OUT SYSTEM_PAGING_WALK_RESULT *WalkResult,
     IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
@@ -141,7 +141,6 @@ STATUS API SystemPagingMapPages
     VIRTUAL_ADDRESS CurrentVirtualAddress = 0;
     UINT64 FailedMapIndex = 0;
     UINT64 PageTableEntry = 0;
-    BOOLEAN IsUserModePage = FALSE;
 
     Status = SystemPagingCheckRange(u"MapPages", PageMapLevel4PhysicalAddress, VirtualAddress, PageCount, PhysicalToVirtual);
     if (E_OK != Status)
@@ -184,9 +183,11 @@ STATUS API SystemPagingMapPages
         goto Cleanup;
     }
 
-    if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE))
+    if ((0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE)) && (VirtualAddress >= SYSTEM_MEMORY_HIGHER_HALF_START))
     {
-        IsUserModePage = TRUE;
+        LOG_ERROR(u"MapPages: %x is in the kernel half and cannot be mapped for user mode", VirtualAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     CurrentPhysicalAddress = PhysicalAddress;
@@ -198,7 +199,6 @@ STATUS API SystemPagingMapPages
             PageMapLevel4PhysicalAddress,
             CurrentVirtualAddress,
             TRUE,
-            IsUserModePage,
             &WalkResult,
             AllocatePages,
             PhysicalToVirtual
@@ -221,6 +221,14 @@ STATUS API SystemPagingMapPages
         if (0 != ((*(WalkResult.Entry) & SYSTEM_PAGING_ENTRY_PRESENT_MASK)))
         {
             LOG_ERROR(u"MapPages: %x is already mapped", CurrentVirtualAddress);
+            FailedMapIndex = PageIndex;
+            Status = E_INVALID_PARAMETER;
+            goto Cleanup;
+        }
+
+        if ((0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE)) && (FALSE == WalkResult.IsUserReachable))
+        {
+            LOG_ERROR(u"MapPages: a table above %x is not reachable from user mode", CurrentVirtualAddress);
             FailedMapIndex = PageIndex;
             Status = E_INVALID_PARAMETER;
             goto Cleanup;
@@ -300,7 +308,7 @@ STATUS API SystemPagingUnmapPages
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
         CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
-        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
+        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if ((E_OK == Status) && (SystemPagingPageLevelPageTable != WalkResult.PageLevel))
         {
             Status = E_NOT_SUPPORTED;
@@ -322,7 +330,7 @@ STATUS API SystemPagingUnmapPages
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
         CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
-        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
+        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if (E_OK != Status)
         {
             LOG_ERROR(u"UnmapPages: %x vanished between the two passes, status %x", CurrentVirtualAddress, Status);
@@ -388,7 +396,6 @@ STATUS API SystemPagingQuery
         PageMapLevel4PhysicalAddress,
         VirtualAddress,
         FALSE,
-        FALSE,
         &WalkResult,
         NULL_PTR,
         PhysicalToVirtual
@@ -424,7 +431,7 @@ STATUS API SystemPagingQuery
             FlagsResult |= SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE;
         }
 
-        if (0 != (WalkEntry & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK))
+        if ((0 != (WalkEntry & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK)) && (TRUE == WalkResult.IsUserReachable))
         {
             FlagsResult |= SYSTEM_PAGING_MEMORY_FLAG_USER_MODE;
         }
@@ -500,7 +507,7 @@ STATUS API SystemPagingUpdateFlags
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
         CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
-        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
+        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if ((E_OK == Status) && (SystemPagingPageLevelPageTable != WalkResult.PageLevel))
         {
             Status = E_NOT_SUPPORTED;
@@ -522,7 +529,7 @@ STATUS API SystemPagingUpdateFlags
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
         CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
-        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
+        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if (E_OK != Status)
         {
             LOG_ERROR(u"UpdateFlags: %x vanished between the two passes, status %x", CurrentVirtualAddress, Status);
@@ -753,7 +760,7 @@ static STATUS API SystemPagingNextTable
 (
     IN OUT UINT64 *Entry,
     IN BOOLEAN CreateIfMissing,
-    IN BOOLEAN IsUserModePage,
+    IN BOOLEAN IsLowerHalf,
     OUT UINT64 **Table,
     IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
@@ -811,7 +818,7 @@ static STATUS API SystemPagingNextTable
 
         MemorySet((VOID *)PhysicalToVirtual(TablePhysicalAddress), 0, SYSTEM_MEMORY_PAGE_SIZE);
         NewEntry = TablePhysicalAddress | SYSTEM_PAGING_ENTRY_READ_WRITE_MASK | SYSTEM_PAGING_ENTRY_PRESENT_MASK;
-        if (TRUE == IsUserModePage)
+        if (TRUE == IsLowerHalf)
         {
             NewEntry |= SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK;
         }
@@ -933,7 +940,6 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
     IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
     IN VIRTUAL_ADDRESS VirtualAddress,
     IN BOOLEAN CreateIfMissing,
-    IN BOOLEAN IsUserModePage,
     OUT SYSTEM_PAGING_WALK_RESULT *WalkResult,
     IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
@@ -948,6 +954,7 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
     UINT64 *PageDirectoryPointerTable = NULL_PTR;
     UINT64 *PageDirectory = NULL_PTR;
     UINT64 *PageTable = NULL_PTR;
+    BOOLEAN IsLowerHalf = (VirtualAddress < SYSTEM_MEMORY_LOWER_HALF_END);
 
     if (NULL_PTR == WalkResult)
     {
@@ -986,19 +993,19 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
 
     PageMapLevel4 = (UINT64 *)PhysicalToVirtual(PageMapLevel4PhysicalAddress);
 
-    Status = SystemPagingNextTable(&PageMapLevel4[PageMapLevel4Index], CreateIfMissing, IsUserModePage, &PageDirectoryPointerTable, AllocatePages, PhysicalToVirtual);
+    Status = SystemPagingNextTable(&PageMapLevel4[PageMapLevel4Index], CreateIfMissing, IsLowerHalf, &PageDirectoryPointerTable, AllocatePages, PhysicalToVirtual);
     if (E_OK != Status)
     {
         goto Cleanup;
     }
 
-    Status = SystemPagingNextTable(&PageDirectoryPointerTable[PageDirectoryPointerTableIndex], CreateIfMissing, IsUserModePage, &PageDirectory, AllocatePages, PhysicalToVirtual);
+    Status = SystemPagingNextTable(&PageDirectoryPointerTable[PageDirectoryPointerTableIndex], CreateIfMissing, IsLowerHalf, &PageDirectory, AllocatePages, PhysicalToVirtual);
     if (E_OK != Status)
     {
         goto Cleanup;
     }
 
-    Status = SystemPagingNextTable(&PageDirectory[PageDirectoryIndex], CreateIfMissing, IsUserModePage, &PageTable, AllocatePages, PhysicalToVirtual);
+    Status = SystemPagingNextTable(&PageDirectory[PageDirectoryIndex], CreateIfMissing, IsLowerHalf, &PageTable, AllocatePages, PhysicalToVirtual);
     if (E_OK != Status)
     {
         goto Cleanup;
@@ -1006,12 +1013,16 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
 
     WalkResult->Entry = &PageTable[PageTableIndex];
     WalkResult->PageLevel = SystemPagingPageLevelPageTable;
+    WalkResult->IsUserReachable = (0 != (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK)) &&
+                                  (0 != (PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK)) &&
+                                  (0 != (PageDirectory[PageDirectoryIndex] & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK));
 
 Cleanup:
     if ((E_OK != Status) && (NULL_PTR != WalkResult))
     {
         WalkResult->Entry = NULL_PTR;
         WalkResult->PageLevel = SystemPagingPageLevelInvalid;
+        WalkResult->IsUserReachable = FALSE;
     }
 
     return Status;
