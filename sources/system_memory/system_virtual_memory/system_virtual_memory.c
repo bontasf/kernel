@@ -90,6 +90,13 @@ static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPAC
 
 static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab);
 
+static STATUS API SystemVirtualMemoryFindSpaceSlot
+(
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB **Slab,
+    OUT UINT64 *SlotIndex
+);
+
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
  **************************************************************************************************/
@@ -269,6 +276,10 @@ Cleanup:
 STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
     STATUS Status = E_OK;
+    STATUS RootStatus = E_OK;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
+    UINT64 SlotIndex = 0;
+    PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress = 0;
 
     if (NULL_PTR == VirtualMemorySpace)
     {
@@ -277,9 +288,10 @@ STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **
         goto Cleanup;
     }
 
-    Status = SystemVirtualMemoryCheckSpace(u"DestroySpace", *VirtualMemorySpace);
-    if (E_OK != Status)
+    if (NULL_PTR == *VirtualMemorySpace)
     {
+        LOG_ERROR(u"DestroySpace: space is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
@@ -290,8 +302,40 @@ STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **
         goto Cleanup;
     }
 
-    LOG_ERROR(u"DestroySpace: not implemented, the space stays");
-    Status = E_NOT_SUPPORTED;
+    Status = SystemVirtualMemoryFindSpaceSlot(*VirtualMemorySpace, &Slab, &SlotIndex);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualMemoryCheckSpace(u"DestroySpace", *VirtualMemorySpace);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    PageMapLevel4PhysicalAddress = (*VirtualMemorySpace)->PageMapLevel4PhysicalAddress;
+    Status = SystemPagingDestroyLowerHalf(PageMapLevel4PhysicalAddress, SystemPhysicalMemoryFreePages, PhysicalToVirtual);
+    if (E_INVALID_PARAMETER == Status)
+    {
+        goto Cleanup;
+    }
+
+    RootStatus = SystemPhysicalMemoryFreePages(&PageMapLevel4PhysicalAddress);
+    if (E_OK != RootStatus)
+    {
+        LOG_ERROR(u"DestroySpace: freeing root table %x failed with status %x", (*VirtualMemorySpace)->PageMapLevel4PhysicalAddress, RootStatus);
+        if (E_OK == Status)
+        {
+            Status = RootStatus;
+        }
+    }
+
+    (*VirtualMemorySpace)->PageMapLevel4PhysicalAddress = 0;
+    (*VirtualMemorySpace)->PageMapLevel4VirtualAddress = 0;
+    Slab->FreeBitmap[SlotIndex / 64] |= (1ULL << (SlotIndex % 64));
+    Slab->FreeCount++;
+    *VirtualMemorySpace = NULL_PTR;
 
 Cleanup:
     return Status;
@@ -662,6 +706,88 @@ static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_
     Slab->FreeBitmap[0] = 0xFFFFFFFFFFFFFFFFULL;
     Slab->FreeBitmap[1] = 0x3FFFFFFFFFFFFFFFULL;
     Slab->FreeCount = SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB;
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemVirtualMemoryFindSpaceSlot
+(
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB **Slab,
+    OUT UINT64 *SlotIndex
+)
+{
+    STATUS Status = E_OK;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *CurrentSlab = SystemVirtualMemorySpaceSlab;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *FoundSlab = NULL_PTR;
+    UINT64 Offset = 0;
+    UINT64 Index = 0;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"FindSpaceSlot: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Slab)
+    {
+        LOG_ERROR(u"FindSpaceSlot: slab output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Slab)
+    {
+        LOG_ERROR(u"FindSpaceSlot: slab output is not NULL on entry");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == SlotIndex)
+    {
+        LOG_ERROR(u"FindSpaceSlot: slot index output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    while ((NULL_PTR != CurrentSlab) && (NULL_PTR == FoundSlab))
+    {
+        if (((UINT64)VirtualMemorySpace >= (UINT64)&CurrentSlab->Slots[0]) &&
+            ((UINT64)VirtualMemorySpace < (UINT64)&CurrentSlab->Slots[SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB]))
+        {
+            FoundSlab = CurrentSlab;
+        }
+
+        CurrentSlab = CurrentSlab->Next;
+    }
+
+    if (NULL_PTR == FoundSlab)
+    {
+        LOG_ERROR(u"FindSpaceSlot: %x is not a space record", (UINT64)VirtualMemorySpace);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Offset = (UINT64)VirtualMemorySpace - (UINT64)&FoundSlab->Slots[0];
+    if (0 != (Offset % sizeof(SYSTEM_VIRTUAL_MEMORY_SPACE)))
+    {
+        LOG_ERROR(u"FindSpaceSlot: %x is not on a slot boundary", (UINT64)VirtualMemorySpace);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Index = Offset / sizeof(SYSTEM_VIRTUAL_MEMORY_SPACE);
+    if (0 != (FoundSlab->FreeBitmap[Index / 64] & (1ULL << (Index % 64))))
+    {
+        LOG_ERROR(u"FindSpaceSlot: slot %u of the space slab is not in use", Index);
+        Status = E_NOT_FOUND;
+        goto Cleanup;
+    }
+
+    *Slab = FoundSlab;
+    *SlotIndex = Index;
 
 Cleanup:
     return Status;
