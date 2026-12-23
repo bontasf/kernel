@@ -47,4 +47,6 @@ STATUS API SystemPhysicalMemoryAllocatePool(OUT VOID **Buffer, IN CONST UINT64 S
 
 STATUS API SystemPhysicalMemoryFreePool(IN OUT VOID **Buffer, IN CONST UINT64 Size);
 
+STATUS API SystemPhysicalMemoryGetTrampolinePage(OUT PHYSICAL_ADDRESS *PhysicalAddress);
+
 #endif /* _SYSTEM_PHYSICAL_MEMORY_H_ */

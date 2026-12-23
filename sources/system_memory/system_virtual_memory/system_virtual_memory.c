@@ -480,29 +480,37 @@ Cleanup:
 
 static STATUS API SystemVirtualMemoryCheckSpace(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == FunctionName)
     {
         LOG_ERROR(u"CheckSpace: function name is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (NULL_PTR == VirtualMemorySpace)
     {
         LOG_ERROR(u"%s: space is NULL", FunctionName);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress) || (0 != (VirtualMemorySpace->PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         LOG_ERROR(u"%s: space has root table %x, 0 or not page aligned", FunctionName, VirtualMemorySpace->PageMapLevel4PhysicalAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName, IN UINT64 Flags, OUT UINT64 *PagingFlags)
 {
+    STATUS Status = E_OK;
     UINT64 Result = 0;
     UINT64 KnownFlags = SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE | SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE |
                         SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED | SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE;
@@ -510,19 +518,22 @@ static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName
     if (NULL_PTR == FunctionName)
     {
         LOG_ERROR(u"ToPagingFlags: function name is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (NULL_PTR == PagingFlags)
     {
         LOG_ERROR(u"%s: paging flags output is NULL", FunctionName);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (0 != (Flags & (~KnownFlags)))
     {
         LOG_ERROR(u"%s: unknown flags %x", FunctionName, Flags & (~KnownFlags));
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE))
@@ -546,17 +557,21 @@ static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName
     }
 
     *PagingFlags = Result;
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT UINT64 *Flags)
 {
+    STATUS Status = E_OK;
     UINT64 Result = 0;
 
     if (NULL_PTR == Flags)
     {
         LOG_ERROR(u"FromPagingFlags: flags output is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE))
@@ -580,7 +595,9 @@ static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT 
     }
 
     *Flags = Result;
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
@@ -633,10 +650,13 @@ Cleanup:
 
 static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == Slab)
     {
         LOG_ERROR(u"InitSpaceSlab: slab is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     Slab->Next = NULL_PTR;
@@ -644,5 +664,7 @@ static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_
     Slab->FreeBitmap[0] = 0xFFFFFFFFFFFFFFFFULL;
     Slab->FreeBitmap[1] = 0x3FFFFFFFFFFFFFFFULL;
     Slab->FreeCount = SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB;
-    return E_OK;
+
+Cleanup:
+    return Status;
 }

@@ -531,36 +531,42 @@ static STATUS API SystemPagingCheckRange
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 )
 {
+    STATUS Status = E_OK;
     UINT64 PagesUntilEndOfHalf = 0;
 
     if (NULL_PTR == FunctionName)
     {
         LOG_ERROR(u"CheckRange: function name is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         LOG_ERROR(u"%s: root table %x is 0 or not page aligned", FunctionName, PageMapLevel4PhysicalAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (NULL_PTR == PhysicalToVirtual)
     {
         LOG_ERROR(u"%s: physical to virtual callback is NULL", FunctionName);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (0 != (VirtualAddress % SYSTEM_MEMORY_PAGE_SIZE))
     {
         LOG_ERROR(u"%s: virtual address %x is not page aligned", FunctionName, VirtualAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (0 == PageCount)
     {
         LOG_ERROR(u"%s: page count is 0", FunctionName);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (VirtualAddress < SYSTEM_MEMORY_LOWER_HALF_END)
@@ -574,24 +580,31 @@ static STATUS API SystemPagingCheckRange
     else
     {
         LOG_ERROR(u"%s: virtual address %x is not canonical", FunctionName, VirtualAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (PageCount > PagesUntilEndOfHalf)
     {
         LOG_ERROR(u"%s: %u pages from %x pass the end of its half", FunctionName, PageCount, VirtualAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemPagingCheckCacheType(IN CONST CHAR16 *FunctionName, IN MEMORY_CACHE_TYPE MemoryCacheType)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == FunctionName)
     {
         LOG_ERROR(u"CheckCacheType: function name is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     switch (MemoryCacheType)
@@ -602,23 +615,32 @@ static STATUS API SystemPagingCheckCacheType(IN CONST CHAR16 *FunctionName, IN M
         case MemoryCacheUncacheable:
         case MemoryCacheWriteCombining:
         case MemoryCacheWriteProtected:
-            return E_OK;
+            break;
         default:
             LOG_ERROR(u"%s: unknown memory cache type %u", FunctionName, (UINT64)MemoryCacheType);
-            return E_INVALID_PARAMETER;
+            Status = E_INVALID_PARAMETER;
+            break;
     }
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemPagingInvalidatePage(IN VIRTUAL_ADDRESS VirtualAddress)
 {
+    STATUS Status = E_OK;
+
     if ((VirtualAddress >= SYSTEM_MEMORY_LOWER_HALF_END) && (VirtualAddress < SYSTEM_MEMORY_HIGHER_HALF_START))
     {
         LOG_ERROR(u"InvalidatePage: virtual address %x is not canonical", VirtualAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     ASM("invlpg (%0)" : : "r"(VirtualAddress) : "memory");
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemPagingNextTable
@@ -638,25 +660,29 @@ static STATUS API SystemPagingNextTable
     if (NULL_PTR == Entry)
     {
         LOG_ERROR(u"NextTable: entry is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (NULL_PTR == Table)
     {
         LOG_ERROR(u"NextTable: table output is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if (NULL_PTR == PhysicalToVirtual)
     {
         LOG_ERROR(u"NextTable: physical to virtual callback is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((TRUE == CreateIfMissing) && (NULL_PTR == AllocatePages))
     {
         LOG_ERROR(u"NextTable: asked to create a table without an allocate pages callback");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     *Table = NULL_PTR;
@@ -665,14 +691,16 @@ static STATUS API SystemPagingNextTable
     {
         if (FALSE == CreateIfMissing)
         {
-            return E_NOT_FOUND;
+            Status = E_NOT_FOUND;
+            goto Cleanup;
         }
 
         Status = AllocatePages(&TablePhysicalAddress, 1);
         if (E_OK != Status)
         {
             LOG_ERROR(u"NextTable: no frame for a new table, status %x", Status);
-            return E_OUT_OF_MEMORY;
+            Status = E_OUT_OF_MEMORY;
+            goto Cleanup;
         }
 
         MemorySet((VOID *)PhysicalToVirtual(TablePhysicalAddress), 0, SYSTEM_MEMORY_PAGE_SIZE);
@@ -686,11 +714,14 @@ static STATUS API SystemPagingNextTable
     else if (0 != (*Entry & SYSTEM_PAGING_ENTRY_PAGE_SIZE_MASK))
     {
         LOG_ERROR(u"NextTable: entry %x maps a large page", *Entry);
-        return E_NOT_SUPPORTED;
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
     }
 
     *Table = (UINT64 *)PhysicalToVirtual(*Entry & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemPagingWalkVirtualMemorySpace

@@ -360,14 +360,20 @@ Cleanup:
 
 static STATUS API SystemMemoryBootstrapSetupFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddress)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == PhysicalAddress)
     {
         LOG_ERROR(u"FreePages: physical address pointer is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     LOG_ERROR(u"FreePages: the bootstrap allocator cannot free %x", *PhysicalAddress);
-    return E_NOT_SUPPORTED;
+    Status = E_NOT_SUPPORTED;
+
+Cleanup:
+    return Status;
 }
 
 static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSICAL_ADDRESS PhysicalAddress)
@@ -377,38 +383,53 @@ static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSIC
 
 static STATUS API SystemMemoryBootstrapSetupSetKernelBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == BootstrapInformation)
     {
         LOG_ERROR(u"SetKernelBaseAddress: bootstrap information is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     BootstrapInformation->KernelBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_BASE_ADDRESS;
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == BootstrapInformation)
     {
         LOG_ERROR(u"SetDirectMappingBaseAddress: bootstrap information is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     BootstrapInformation->DirectMapBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_DIRECT_MAP_BASE_ADDRESS;
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemMemoryBootstrapSetupSetStackBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
+    STATUS Status = E_OK;
+
     if (NULL_PTR == BootstrapInformation)
     {
         LOG_ERROR(u"SetStackBaseAddress: bootstrap information is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     BootstrapInformation->StackBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_BASE;
-    return E_OK;
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemMemoryBootstrapSetupMemorySurvey(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation, OUT UINT64 *NumberOfNeededPages)
@@ -484,6 +505,7 @@ static STATUS API SystemMemoryBootstrapSetupJumpToHigherHalf
     IN PHYSICAL_ADDRESS KernelPhysicalAddress
 )
 {
+    STATUS Status = E_OK;
     VIRTUAL_ADDRESS CalculatedNewEntry = 0;
     PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress = 0;
     VIRTUAL_ADDRESS KernelStackTop = 0;
@@ -491,37 +513,43 @@ static STATUS API SystemMemoryBootstrapSetupJumpToHigherHalf
     if (NULL_PTR == BootstrapInformation)
     {
         LOG_ERROR(u"JumpToHigherHalf: bootstrap information is NULL");
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((0 == KernelPhysicalAddress) || (0 != (KernelPhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         LOG_ERROR(u"JumpToHigherHalf: kernel physical address %x is 0 or not page aligned", KernelPhysicalAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((0 == BootstrapInformation->PageMapLevel4PhysicalAddress) || (0 != (BootstrapInformation->PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         LOG_ERROR(u"JumpToHigherHalf: root table %x is 0 or not page aligned", BootstrapInformation->PageMapLevel4PhysicalAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((SYSTEM_MEMORY_HIGHER_HALF_START > BootstrapInformation->KernelBaseAddress) || (0 != (BootstrapInformation->KernelBaseAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         LOG_ERROR(u"JumpToHigherHalf: kernel base address %x is not a page in the higher half", BootstrapInformation->KernelBaseAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((SYSTEM_MEMORY_HIGHER_HALF_START > BootstrapInformation->StackBaseAddress) || (0 != (BootstrapInformation->StackBaseAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         LOG_ERROR(u"JumpToHigherHalf: stack base address %x is not a page in the higher half", BootstrapInformation->StackBaseAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     if ((UINT64)HigherHafKernelEntry < KernelPhysicalAddress)
     {
         LOG_ERROR(u"JumpToHigherHalf: entry %x lies below the kernel image at %x", (UINT64)HigherHafKernelEntry, KernelPhysicalAddress);
-        return E_INVALID_PARAMETER;
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
     CalculatedNewEntry = BootstrapInformation->KernelBaseAddress + ((UINT64)HigherHafKernelEntry - KernelPhysicalAddress);
@@ -551,4 +579,7 @@ static STATUS API SystemMemoryBootstrapSetupJumpToHigherHalf
         : "rax", "rbx", "rcx", "memory"
     );
     __builtin_unreachable();
+
+Cleanup:
+    return Status;
 }
