@@ -58,8 +58,6 @@ static STATUS API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID);
 
 static STATUS API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID);
 
-static STATUS API SystemMemoryBootstrapSetupFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddress);
-
 static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSICAL_ADDRESS PhysicalAddress);
 
 static STATUS API SystemMemoryBootstrapSetupSetKernelBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
@@ -182,7 +180,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
         SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED,
         MemoryCacheWriteBack,
         &SystemMemoryBootstrapAllocatorTake,
-        &SystemMemoryBootstrapSetupFreePages,
         &SystemMemoryBootstrapSetupPhysicalToVirtual
     );
     if (E_OK != Status)
@@ -207,7 +204,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED,
                 MemoryCacheWriteBack,
                 &SystemMemoryBootstrapAllocatorTake,
-                &SystemMemoryBootstrapSetupFreePages,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
             );
 
@@ -228,7 +224,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED,
                 MemoryCacheWriteCombining,
                 &SystemMemoryBootstrapAllocatorTake,
-                &SystemMemoryBootstrapSetupFreePages,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
             );
 
@@ -249,7 +244,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED | SYSTEM_PAGING_MEMORY_FLAG_EXECUTE,
                 MemoryCacheWriteBack,
                 &SystemMemoryBootstrapAllocatorTake,
-                &SystemMemoryBootstrapSetupFreePages,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
             );
 
@@ -268,7 +262,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_EXECUTE,
                 MemoryCacheWriteBack,
                 &SystemMemoryBootstrapAllocatorTake,
-                &SystemMemoryBootstrapSetupFreePages,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
             );
 
@@ -353,24 +346,6 @@ static STATUS API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID)
         LOG_ERROR(u"SetNoExecuteFlag: writing EFER failed with status %x", Status);
         goto Cleanup;
     }
-
-Cleanup:
-    return Status;
-}
-
-static STATUS API SystemMemoryBootstrapSetupFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddress)
-{
-    STATUS Status = E_OK;
-
-    if (NULL_PTR == PhysicalAddress)
-    {
-        LOG_ERROR(u"FreePages: physical address pointer is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    LOG_ERROR(u"FreePages: the bootstrap allocator cannot free %x", *PhysicalAddress);
-    Status = E_NOT_SUPPORTED;
 
 Cleanup:
     return Status;

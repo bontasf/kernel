@@ -107,6 +107,14 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
 
+static STATUS API SystemPagingDestroyTable
+(
+    IN PHYSICAL_ADDRESS TablePhysicalAddress,
+    IN SYSTEM_PAGING_PAGE_LEVEL PageLevel,
+    IN SYSTEM_PAGING_FREE_PAGES FreePages,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+);
+
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
  **************************************************************************************************/
@@ -120,7 +128,6 @@ STATUS API SystemPagingMapPages
     IN UINT64 Flags,
     IN MEMORY_CACHE_TYPE MemoryCacheType,
     IN OPTIONAL SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
-    IN SYSTEM_PAGING_FREE_PAGES FreePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 )
 {
@@ -173,13 +180,6 @@ STATUS API SystemPagingMapPages
     if (NULL_PTR == AllocatePages)
     {
         LOG_ERROR(u"MapPages: allocate pages callback is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (NULL_PTR == FreePages)
-    {
-        LOG_ERROR(u"MapPages: free pages callback is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -265,7 +265,10 @@ STATUS API SystemPagingMapPages
 Cleanup:
     if ((E_OK != Status) && (0 != FailedMapIndex))
     {
-        (VOID) SystemPagingUnmapPages(PageMapLevel4PhysicalAddress, VirtualAddress, FailedMapIndex, FreePages, PhysicalToVirtual);
+        if (E_OK != SystemPagingUnmapPages(PageMapLevel4PhysicalAddress, VirtualAddress, FailedMapIndex, PhysicalToVirtual))
+        {
+            LOG_ERROR(u"MapPages: rolling back %u pages at %x failed, they stay mapped", FailedMapIndex, VirtualAddress);
+        }
     }
 
     return Status;
@@ -276,11 +279,16 @@ STATUS API SystemPagingUnmapPages
     IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
     IN VIRTUAL_ADDRESS VirtualAddress,
     IN UINT64 PageCount,
-    IN SYSTEM_PAGING_FREE_PAGES FreePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 )
 {
     STATUS Status = E_OK;
+    SYSTEM_PAGING_WALK_RESULT WalkResult =
+    {
+        .Entry = NULL_PTR,
+        .PageLevel = SystemPagingPageLevelInvalid
+    };
+    VIRTUAL_ADDRESS CurrentVirtualAddress = 0;
 
     Status = SystemPagingCheckRange(u"UnmapPages", PageMapLevel4PhysicalAddress, VirtualAddress, PageCount, PhysicalToVirtual);
     if (E_OK != Status)
@@ -288,15 +296,47 @@ STATUS API SystemPagingUnmapPages
         goto Cleanup;
     }
 
-    if (NULL_PTR == FreePages)
+    /* First pass: every page must be mapped before anything changes */
+    for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
-        LOG_ERROR(u"UnmapPages: free pages callback is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
+        CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
+        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
+        if ((E_OK == Status) && (SystemPagingPageLevelPageTable != WalkResult.PageLevel))
+        {
+            Status = E_NOT_SUPPORTED;
+        }
+
+        if ((E_OK == Status) && (0 == (*WalkResult.Entry & SYSTEM_PAGING_ENTRY_PRESENT_MASK)))
+        {
+            Status = E_NOT_FOUND;
+        }
+
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"UnmapPages: %x is not a mapped 4 KiB page, status %x", CurrentVirtualAddress, Status);
+            goto Cleanup;
+        }
     }
 
-    LOG_ERROR(u"UnmapPages: not implemented, %u pages at %x stay mapped", PageCount, VirtualAddress);
-    Status = E_NOT_SUPPORTED;
+    /* Second pass: clear each entry and drop its translation; frames and tables stay */
+    for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
+    {
+        CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
+        Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"UnmapPages: %x vanished between the two passes, status %x", CurrentVirtualAddress, Status);
+            goto Cleanup;
+        }
+
+        *WalkResult.Entry = 0;
+
+        Status = SystemPagingInvalidatePage(CurrentVirtualAddress);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+    }
 
 Cleanup:
     return Status;
@@ -518,6 +558,72 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemPagingDestroyLowerHalf
+(
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN SYSTEM_PAGING_FREE_PAGES FreePages,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+)
+{
+    STATUS Status = E_OK;
+    STATUS TableStatus = E_OK;
+    UINT64 *PageMapLevel4 = NULL_PTR;
+    PHYSICAL_ADDRESS LoadedPageMapLevel4PhysicalAddress = 0;
+
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"DestroyLowerHalf: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == FreePages)
+    {
+        LOG_ERROR(u"DestroyLowerHalf: free pages callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"DestroyLowerHalf: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    ASM("mov %%cr3, %0" : "=r"(LoadedPageMapLevel4PhysicalAddress));
+    if (PageMapLevel4PhysicalAddress == (LoadedPageMapLevel4PhysicalAddress & SYSTEM_PAGING_ENTRY_ADDRESS_MASK))
+    {
+        LOG_ERROR(u"DestroyLowerHalf: root table %x is loaded on this core", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    PageMapLevel4 = (UINT64 *)PhysicalToVirtual(PageMapLevel4PhysicalAddress);
+    for (UINT64 PageMapLevel4Index = 0; PageMapLevel4Index < 256; PageMapLevel4Index ++)
+    {
+        if (0 != (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
+        {
+            TableStatus = SystemPagingDestroyTable
+            (
+                PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_ADDRESS_MASK,
+                SystemPagingPageLevelPageDirectoryPointerTable,
+                FreePages,
+                PhysicalToVirtual
+            );
+            if ((E_OK != TableStatus) && (E_OK == Status))
+            {
+                Status = TableStatus;
+            }
+
+            PageMapLevel4[PageMapLevel4Index] = 0;
+        }
+    }
+
+Cleanup:
+    return Status;
+}
+
 /***************************************************************************************************
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
@@ -719,6 +825,104 @@ static STATUS API SystemPagingNextTable
     }
 
     *Table = (UINT64 *)PhysicalToVirtual(*Entry & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemPagingDestroyTable
+(
+    IN PHYSICAL_ADDRESS TablePhysicalAddress,
+    IN SYSTEM_PAGING_PAGE_LEVEL PageLevel,
+    IN SYSTEM_PAGING_FREE_PAGES FreePages,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+)
+{
+    STATUS Status = E_OK;
+    STATUS EntryStatus = E_OK;
+    UINT64 *Table = NULL_PTR;
+    PHYSICAL_ADDRESS EntryPhysicalAddress = 0;
+    PHYSICAL_ADDRESS TableToFree = TablePhysicalAddress;
+    SYSTEM_PAGING_PAGE_LEVEL NextPageLevel = SystemPagingPageLevelInvalid;
+
+    if ((0 == TablePhysicalAddress) || (0 != (TablePhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"DestroyTable: table %x is 0 or not page aligned", TablePhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (SystemPagingPageLevelPageDirectoryPointerTable == PageLevel)
+    {
+        NextPageLevel = SystemPagingPageLevelPageDirectory;
+    }
+    else if (SystemPagingPageLevelPageDirectory == PageLevel)
+    {
+        NextPageLevel = SystemPagingPageLevelPageTable;
+    }
+    else if (SystemPagingPageLevelPageTable != PageLevel)
+    {
+        LOG_ERROR(u"DestroyTable: level %u is not a table below the root", (UINT64)PageLevel);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == FreePages)
+    {
+        LOG_ERROR(u"DestroyTable: free pages callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"DestroyTable: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Table = (UINT64 *)PhysicalToVirtual(TablePhysicalAddress);
+    for (UINT64 EntryIndex = 0; EntryIndex < 512; EntryIndex ++)
+    {
+        if (0 != (Table[EntryIndex] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
+        {
+            EntryPhysicalAddress = Table[EntryIndex] & SYSTEM_PAGING_ENTRY_ADDRESS_MASK;
+            if (SystemPagingPageLevelPageTable == PageLevel)
+            {
+                EntryStatus = FreePages(&EntryPhysicalAddress);
+                if (E_OK != EntryStatus)
+                {
+                    LOG_ERROR(u"DestroyTable: freeing frame %x failed with status %x", Table[EntryIndex] & SYSTEM_PAGING_ENTRY_ADDRESS_MASK, EntryStatus);
+                }
+            }
+            else if (0 != (Table[EntryIndex] & SYSTEM_PAGING_ENTRY_PAGE_SIZE_MASK))
+            {
+                LOG_ERROR(u"DestroyTable: entry %u of table %x maps a large page, left alone", EntryIndex, TablePhysicalAddress);
+                EntryStatus = E_NOT_SUPPORTED;
+            }
+            else
+            {
+                EntryStatus = SystemPagingDestroyTable(EntryPhysicalAddress, NextPageLevel, FreePages, PhysicalToVirtual);
+            }
+
+            if ((E_OK != EntryStatus) && (E_OK == Status))
+            {
+                Status = EntryStatus;
+            }
+
+            Table[EntryIndex] = 0;
+        }
+    }
+
+    EntryStatus = FreePages(&TableToFree);
+    if (E_OK != EntryStatus)
+    {
+        LOG_ERROR(u"DestroyTable: freeing table %x failed with status %x", TablePhysicalAddress, EntryStatus);
+        if (E_OK == Status)
+        {
+            Status = EntryStatus;
+        }
+    }
 
 Cleanup:
     return Status;

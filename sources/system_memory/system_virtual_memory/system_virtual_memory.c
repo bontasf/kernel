@@ -361,7 +361,6 @@ STATUS API SystemVirtualMemoryMapPages
         PagingFlags,
         MemoryCacheType,
         SystemPhysicalMemoryAllocatePages,
-        SystemPhysicalMemoryFreePages,
         PhysicalToVirtual
     );
 
@@ -389,7 +388,6 @@ STATUS API SystemVirtualMemoryUnmapPages
         VirtualMemorySpace->PageMapLevel4PhysicalAddress,
         VirtualAddress,
         PageCount,
-        SystemPhysicalMemoryFreePages,
         PhysicalToVirtual
     );
 
