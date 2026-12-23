@@ -53,6 +53,8 @@ STATUS API SystemVirtualMemoryGetKernelSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **K
 
 STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace);
 
+STATUS API SystemVirtualMemoryCreateSpaceBelow4GiB(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace);
+
 STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace);
 
 STATUS API SystemVirtualMemorySwitchSpace(IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);

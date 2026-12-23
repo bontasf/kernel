@@ -86,7 +86,14 @@ static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName
 
 static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT UINT64 *Flags);
 
-static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
+static STATUS API SystemVirtualMemoryCreateSpaceInZone
+(
+    IN CONST CHAR16 *FunctionName,
+    OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace,
+    IN BOOLEAN Below4GiB
+);
+
+static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace, IN BOOLEAN Below4GiB);
 
 static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab);
 
@@ -167,110 +174,12 @@ Cleanup:
 
 STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
-    STATUS Status = E_OK;
-    PHYSICAL_ADDRESS PhysicalAddress = 0;
-    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
-    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *AllocateSlab = NULL_PTR;
-    UINT16 SlotIndex = 0;
-    UINT8 BitmapSelector = 0;
-    UINT8 BitmapBit = 0;
+    return SystemVirtualMemoryCreateSpaceInZone(u"CreateSpace", VirtualMemorySpace, FALSE);
+}
 
-    if (NULL_PTR == VirtualMemorySpace)
-    {
-        LOG_ERROR(u"CreateSpace: space output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (NULL_PTR != *VirtualMemorySpace)
-    {
-        LOG_ERROR(u"CreateSpace: space output is not NULL on entry");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 == SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress)
-    {
-        LOG_ERROR(u"CreateSpace: not initialized");
-        Status = E_NOT_SUPPORTED;
-        goto Cleanup;
-    }
-
-    if (NULL_PTR == SystemVirtualMemorySpaceSlab)
-    {
-        Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, 1);
-        if (E_OK != Status)
-        {
-            goto Cleanup;
-        }
-
-        AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
-        Status = SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
-        if (E_OK != Status)
-        {
-            goto Cleanup;
-        }
-        SystemVirtualMemorySpaceSlab = AllocateSlab;
-    }
-
-    Slab = SystemVirtualMemorySpaceSlab;
-    while ((0 == Slab->FreeCount) && (NULL_PTR != Slab->Next))
-    {
-        Slab = Slab->Next;
-    }
-
-    if (0 == Slab->FreeCount)
-    {
-        PhysicalAddress = 0;
-        Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, 1);
-        if (E_OK != Status)
-        {
-            goto Cleanup;
-        }
-
-        AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
-        Status = SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
-        if (E_OK != Status)
-        {
-            goto Cleanup;
-        }
-        AllocateSlab->Previous = Slab;
-        Slab->Next = AllocateSlab;
-        Slab = AllocateSlab;
-    }
-
-    if (0 != Slab->FreeBitmap[0])
-    {
-        BitmapSelector = 0;
-        BitmapBit = CountTrailingZeros(Slab->FreeBitmap[0]);
-    }
-    else if (0 != Slab->FreeBitmap[1])
-    {
-        BitmapSelector = 1;
-        BitmapBit = CountTrailingZeros(Slab->FreeBitmap[1]);
-    }
-    else
-    {
-        LOG_ERROR(u"CreateSpace: slab reports %u free slots but its bitmap is empty", (UINT64)Slab->FreeCount);
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    Slab->FreeBitmap[BitmapSelector] &= (~(1ULL << BitmapBit));
-    Slab->FreeCount--;
-    SlotIndex = BitmapSelector * 64 + BitmapBit;
-    Status = SystemVirtualMemoryInitSpace(&Slab->Slots[SlotIndex]);
-    if (E_OK != Status)
-    {
-        Slab->FreeBitmap[BitmapSelector] |= (1ULL << BitmapBit);
-        Slab->FreeCount++;
-        goto Cleanup;
-    }
-
-    *VirtualMemorySpace = &Slab->Slots[SlotIndex];
-
-Cleanup:
-    return Status;
+STATUS API SystemVirtualMemoryCreateSpaceBelow4GiB(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
+{
+    return SystemVirtualMemoryCreateSpaceInZone(u"CreateSpaceBelow4GiB", VirtualMemorySpace, TRUE);
 }
 
 STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
@@ -676,7 +585,134 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
+static STATUS API SystemVirtualMemoryCreateSpaceInZone
+(
+    IN CONST CHAR16 *FunctionName,
+    OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace,
+    IN BOOLEAN Below4GiB
+)
+{
+    STATUS Status = E_OK;
+    PHYSICAL_ADDRESS PhysicalAddress = 0;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
+    SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *AllocateSlab = NULL_PTR;
+    UINT16 SlotIndex = 0;
+    UINT8 BitmapSelector = 0;
+    UINT8 BitmapBit = 0;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CreateSpaceInZone: function name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((TRUE != Below4GiB) && (FALSE != Below4GiB))
+    {
+        LOG_ERROR(u"%s: below 4 GiB is neither TRUE nor FALSE: %u", FunctionName, (UINT64)Below4GiB);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"%s: space output is NULL", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *VirtualMemorySpace)
+    {
+        LOG_ERROR(u"%s: space output is not NULL on entry", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"%s: not initialized", FunctionName);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == SystemVirtualMemorySpaceSlab)
+    {
+        Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, 1);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+
+        AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
+        Status = SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+        SystemVirtualMemorySpaceSlab = AllocateSlab;
+    }
+
+    Slab = SystemVirtualMemorySpaceSlab;
+    while ((0 == Slab->FreeCount) && (NULL_PTR != Slab->Next))
+    {
+        Slab = Slab->Next;
+    }
+
+    if (0 == Slab->FreeCount)
+    {
+        PhysicalAddress = 0;
+        Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, 1);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+
+        AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
+        Status = SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+        AllocateSlab->Previous = Slab;
+        Slab->Next = AllocateSlab;
+        Slab = AllocateSlab;
+    }
+
+    if (0 != Slab->FreeBitmap[0])
+    {
+        BitmapSelector = 0;
+        BitmapBit = CountTrailingZeros(Slab->FreeBitmap[0]);
+    }
+    else if (0 != Slab->FreeBitmap[1])
+    {
+        BitmapSelector = 1;
+        BitmapBit = CountTrailingZeros(Slab->FreeBitmap[1]);
+    }
+    else
+    {
+        LOG_ERROR(u"%s: slab reports %u free slots but its bitmap is empty", FunctionName, (UINT64)Slab->FreeCount);
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    Slab->FreeBitmap[BitmapSelector] &= (~(1ULL << BitmapBit));
+    Slab->FreeCount--;
+    SlotIndex = BitmapSelector * 64 + BitmapBit;
+    Status = SystemVirtualMemoryInitSpace(&Slab->Slots[SlotIndex], Below4GiB);
+    if (E_OK != Status)
+    {
+        Slab->FreeBitmap[BitmapSelector] |= (1ULL << BitmapBit);
+        Slab->FreeCount++;
+        goto Cleanup;
+    }
+
+    *VirtualMemorySpace = &Slab->Slots[SlotIndex];
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace, IN BOOLEAN Below4GiB)
 {
     STATUS Status = E_OK;
     UINT64 *PageMapLevel4 = NULL_PTR;
@@ -685,6 +721,13 @@ static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPAC
     if (NULL_PTR == VirtualMemorySpace)
     {
         LOG_ERROR(u"InitSpace: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((TRUE != Below4GiB) && (FALSE != Below4GiB))
+    {
+        LOG_ERROR(u"InitSpace: below 4 GiB is neither TRUE nor FALSE: %u", (UINT64)Below4GiB);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -699,7 +742,15 @@ static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPAC
     VirtualMemorySpace->PageMapLevel4PhysicalAddress = 0;
     VirtualMemorySpace->PageMapLevel4VirtualAddress = 0;
 
-    Status = SystemPhysicalMemoryAllocatePages(&VirtualMemorySpace->PageMapLevel4PhysicalAddress, 1);
+    if (TRUE == Below4GiB)
+    {
+        Status = SystemPhysicalMemoryAllocatePagesBelow4GiB(&VirtualMemorySpace->PageMapLevel4PhysicalAddress, 1);
+    }
+    else
+    {
+        Status = SystemPhysicalMemoryAllocatePages(&VirtualMemorySpace->PageMapLevel4PhysicalAddress, 1);
+    }
+
     if (E_OK != Status)
     {
         goto Cleanup;
