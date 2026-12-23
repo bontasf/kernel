@@ -80,9 +80,15 @@ static SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *SystemVirtualMemorySpaceSlab = NULL_PTR
  *  LOCAL FUNCTION DECLARATIONS
  **************************************************************************************************/
 
+static STATUS API SystemVirtualMemoryCheckSpace(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
+
+static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName, IN UINT64 Flags, OUT UINT64 *PagingFlags);
+
+static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT UINT64 *Flags);
+
 static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
 
-static VOID API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab);
+static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab);
 
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
@@ -94,7 +100,22 @@ STATUS API SystemVirtualMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION 
 
     if (NULL_PTR == BootstrapInformation)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"Init: bootstrap information is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == BootstrapInformation->PageMapLevel4PhysicalAddress) || (0 != (BootstrapInformation->PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"Init: root table %x is 0 or not page aligned", BootstrapInformation->PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"Init: already initialized with root table %x", SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress);
+        Status = E_NOT_SUPPORTED;
         goto Cleanup;
     }
 
@@ -112,17 +133,27 @@ STATUS API SystemVirtualMemoryGetKernelSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **K
 
     if (NULL_PTR == KernelSpace)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"GetKernelSpace: kernel space output is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (NULL_PTR != *KernelSpace)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"GetKernelSpace: kernel space output is not NULL on entry");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"GetKernelSpace: not initialized");
+        Status = E_NOT_SUPPORTED;
         goto Cleanup;
     }
 
     *KernelSpace = &SystemVirtualMemoryKernelSpace;
+
 Cleanup:
     return Status;
 }
@@ -130,7 +161,7 @@ Cleanup:
 STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
     STATUS Status = E_OK;
-    UINT64 PhysicalAddress = 0;
+    PHYSICAL_ADDRESS PhysicalAddress = 0;
     SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
     SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *AllocateSlab = NULL_PTR;
     UINT16 SlotIndex = 0;
@@ -139,13 +170,22 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **Virt
 
     if (NULL_PTR == VirtualMemorySpace)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"CreateSpace: space output is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (NULL_PTR != *VirtualMemorySpace)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"CreateSpace: space output is not NULL on entry");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"CreateSpace: not initialized");
+        Status = E_NOT_SUPPORTED;
         goto Cleanup;
     }
 
@@ -158,7 +198,11 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **Virt
         }
 
         AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
-        SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        Status = SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
         SystemVirtualMemorySpaceSlab = AllocateSlab;
     }
 
@@ -170,6 +214,7 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **Virt
 
     if (0 == Slab->FreeCount)
     {
+        PhysicalAddress = 0;
         Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, 1);
         if (E_OK != Status)
         {
@@ -177,16 +222,14 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **Virt
         }
 
         AllocateSlab = (SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *)PhysicalToVirtual(PhysicalAddress);
-        SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        Status = SystemVirtualMemoryInitSpaceSlab(AllocateSlab);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
         AllocateSlab->Previous = Slab;
         Slab->Next = AllocateSlab;
         Slab = AllocateSlab;
-    }
-
-    if (0 == Slab->FreeCount)
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
     }
 
     if (0 != Slab->FreeBitmap[0])
@@ -194,10 +237,16 @@ STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **Virt
         BitmapSelector = 0;
         BitmapBit = CountTrailingZeros(Slab->FreeBitmap[0]);
     }
-    else
+    else if (0 != Slab->FreeBitmap[1])
     {
         BitmapSelector = 1;
         BitmapBit = CountTrailingZeros(Slab->FreeBitmap[1]);
+    }
+    else
+    {
+        LOG_ERROR(u"CreateSpace: slab reports %u free slots but its bitmap is empty", (UINT64)Slab->FreeCount);
+        Status = E_NOT_OK;
+        goto Cleanup;
     }
 
     Slab->FreeBitmap[BitmapSelector] &= (~(1ULL << BitmapBit));
@@ -219,22 +268,42 @@ Cleanup:
 
 STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
-    return E_NOT_OK;
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"DestroySpace: space pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualMemoryCheckSpace(u"DestroySpace", *VirtualMemorySpace);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (&SystemVirtualMemoryKernelSpace == *VirtualMemorySpace)
+    {
+        LOG_ERROR(u"DestroySpace: the kernel space cannot be destroyed");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    LOG_ERROR(u"DestroySpace: not implemented, the space stays");
+    Status = E_NOT_SUPPORTED;
+
+Cleanup:
+    return Status;
 }
 
 STATUS API SystemVirtualMemorySwitchSpace(IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
 {
     STATUS Status = E_OK;
 
-    if (NULL_PTR == VirtualMemorySpace)
+    Status = SystemVirtualMemoryCheckSpace(u"SwitchSpace", VirtualMemorySpace);
+    if (E_OK != Status)
     {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    if (0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress)
-    {
-        Status = E_NOT_OK;
         goto Cleanup;
     }
 
@@ -257,42 +326,30 @@ STATUS API SystemVirtualMemoryMapPages
     STATUS Status = E_OK;
     UINT64 PagingFlags = 0;
 
-    if (NULL_PTR == VirtualMemorySpace)
+    Status = SystemVirtualMemoryCheckSpace(u"MapPages", VirtualMemorySpace);
+    if (E_OK != Status)
     {
-        Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    if (0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress)
+    if (0 == VirtualAddress)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"MapPages: virtual address is 0");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    if ((0 == VirtualAddress) || (0 == PhysicalAddress) || (0 == PageCount))
+    if (0 == PhysicalAddress)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"MapPages: physical address is 0");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE))
+    Status = SystemVirtualMemoryToPagingFlags(u"MapPages", Flags, &PagingFlags);
+    if (E_OK != Status)
     {
-        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_EXECUTE;
-    }
-
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED))
-    {
-        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED;
-    }
-
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE))
-    {
-        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE;
-    }
-
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE))
-    {
-        PagingFlags |= SYSTEM_PAGING_MEMORY_FLAG_USER_MODE;
+        goto Cleanup;
     }
 
     Status = SystemPagingMapPages
@@ -307,10 +364,6 @@ STATUS API SystemVirtualMemoryMapPages
         SystemPhysicalMemoryFreePages,
         PhysicalToVirtual
     );
-    if (E_OK != Status)
-    {
-        goto Cleanup;
-    }
 
 Cleanup:
     return Status;
@@ -323,7 +376,25 @@ STATUS API SystemVirtualMemoryUnmapPages
     IN UINT64 PageCount
 )
 {
-    return E_NOT_OK;
+    STATUS Status = E_OK;
+
+    Status = SystemVirtualMemoryCheckSpace(u"UnmapPages", VirtualMemorySpace);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemPagingUnmapPages
+    (
+        VirtualMemorySpace->PageMapLevel4PhysicalAddress,
+        VirtualAddress,
+        PageCount,
+        SystemPhysicalMemoryFreePages,
+        PhysicalToVirtual
+    );
+
+Cleanup:
+    return Status;
 }
 
 STATUS API SystemVirtualMemoryUpdateFlags
@@ -334,7 +405,32 @@ STATUS API SystemVirtualMemoryUpdateFlags
     IN UINT64 Flags
 )
 {
-    return E_NOT_OK;
+    STATUS Status = E_OK;
+    UINT64 PagingFlags = 0;
+
+    Status = SystemVirtualMemoryCheckSpace(u"UpdateFlags", VirtualMemorySpace);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualMemoryToPagingFlags(u"UpdateFlags", Flags, &PagingFlags);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemPagingUpdateFlags
+    (
+        VirtualMemorySpace->PageMapLevel4PhysicalAddress,
+        VirtualAddress,
+        PageCount,
+        PagingFlags,
+        PhysicalToVirtual
+    );
+
+Cleanup:
+    return Status;
 }
 
 STATUS API SystemVirtualMemoryQuery
@@ -346,23 +442,12 @@ STATUS API SystemVirtualMemoryQuery
     OUT OPTIONAL MEMORY_CACHE_TYPE *MemoryCacheType
 )
 {
-    STATUS Status = E_NOT_OK;
+    STATUS Status = E_OK;
+    UINT64 PagingFlags = 0;
 
-    if (NULL_PTR == VirtualMemorySpace)
+    Status = SystemVirtualMemoryCheckSpace(u"Query", VirtualMemorySpace);
+    if (E_OK != Status)
     {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    if (0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress)
-    {
-        Status = E_NOT_OK;
-        goto Cleanup;
-    }
-
-    if (0 == VirtualAddress)
-    {
-        Status = E_NOT_OK;
         goto Cleanup;
     }
 
@@ -371,10 +456,19 @@ STATUS API SystemVirtualMemoryQuery
         VirtualMemorySpace->PageMapLevel4PhysicalAddress,
         VirtualAddress,
         PhysicalAddress,
-        Flags,
+        &PagingFlags,
         MemoryCacheType,
         PhysicalToVirtual
     );
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Flags)
+    {
+        Status = SystemVirtualMemoryFromPagingFlags(PagingFlags, Flags);
+    }
 
 Cleanup:
     return Status;
@@ -384,6 +478,111 @@ Cleanup:
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
 
+static STATUS API SystemVirtualMemoryCheckSpace(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
+{
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CheckSpace: function name is NULL");
+        return E_INVALID_PARAMETER;
+    }
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"%s: space is NULL", FunctionName);
+        return E_INVALID_PARAMETER;
+    }
+
+    if ((0 == VirtualMemorySpace->PageMapLevel4PhysicalAddress) || (0 != (VirtualMemorySpace->PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"%s: space has root table %x, 0 or not page aligned", FunctionName, VirtualMemorySpace->PageMapLevel4PhysicalAddress);
+        return E_INVALID_PARAMETER;
+    }
+
+    return E_OK;
+}
+
+static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName, IN UINT64 Flags, OUT UINT64 *PagingFlags)
+{
+    UINT64 Result = 0;
+    UINT64 KnownFlags = SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE | SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE |
+                        SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED | SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"ToPagingFlags: function name is NULL");
+        return E_INVALID_PARAMETER;
+    }
+
+    if (NULL_PTR == PagingFlags)
+    {
+        LOG_ERROR(u"%s: paging flags output is NULL", FunctionName);
+        return E_INVALID_PARAMETER;
+    }
+
+    if (0 != (Flags & (~KnownFlags)))
+    {
+        LOG_ERROR(u"%s: unknown flags %x", FunctionName, Flags & (~KnownFlags));
+        return E_INVALID_PARAMETER;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE))
+    {
+        Result |= SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE))
+    {
+        Result |= SYSTEM_PAGING_MEMORY_FLAG_EXECUTE;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED))
+    {
+        Result |= SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED;
+    }
+
+    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE))
+    {
+        Result |= SYSTEM_PAGING_MEMORY_FLAG_USER_MODE;
+    }
+
+    *PagingFlags = Result;
+    return E_OK;
+}
+
+static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT UINT64 *Flags)
+{
+    UINT64 Result = 0;
+
+    if (NULL_PTR == Flags)
+    {
+        LOG_ERROR(u"FromPagingFlags: flags output is NULL");
+        return E_INVALID_PARAMETER;
+    }
+
+    if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE))
+    {
+        Result |= SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE;
+    }
+
+    if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE))
+    {
+        Result |= SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE;
+    }
+
+    if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED))
+    {
+        Result |= SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED;
+    }
+
+    if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE))
+    {
+        Result |= SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE;
+    }
+
+    *Flags = Result;
+    return E_OK;
+}
+
 static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace)
 {
     STATUS Status = E_OK;
@@ -392,13 +591,15 @@ static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPAC
 
     if (NULL_PTR == VirtualMemorySpace)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"InitSpace: space is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (0 == SystemVirtualMemoryKernelSpace.PageMapLevel4VirtualAddress)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"InitSpace: the kernel space is not initialized");
+        Status = E_NOT_SUPPORTED;
         goto Cleanup;
     }
 
@@ -430,11 +631,18 @@ Cleanup:
     return Status;
 }
 
-static VOID API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab)
+static STATUS API SystemVirtualMemoryInitSpaceSlab(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab)
 {
+    if (NULL_PTR == Slab)
+    {
+        LOG_ERROR(u"InitSpaceSlab: slab is NULL");
+        return E_INVALID_PARAMETER;
+    }
+
     Slab->Next = NULL_PTR;
     Slab->Previous = NULL_PTR;
     Slab->FreeBitmap[0] = 0xFFFFFFFFFFFFFFFFULL;
     Slab->FreeBitmap[1] = 0x3FFFFFFFFFFFFFFFULL;
     Slab->FreeCount = SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB;
+    return E_OK;
 }

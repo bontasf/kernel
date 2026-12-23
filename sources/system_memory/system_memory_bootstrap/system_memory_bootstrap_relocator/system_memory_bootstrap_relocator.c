@@ -22,6 +22,7 @@
  **************************************************************************************************/
 
 #include "system_memory_bootstrap_relocator.h"
+#include "system_memory_types.h"
 #include "system_log.h"
 
 /***************************************************************************************************
@@ -63,13 +64,44 @@ STATUS API SystemMemoryBootstrapRelocatorApply(IN VIRTUAL_ADDRESS KernelBaseAddr
     UINT64 ImageAddress = (UINT64)KernelImageStart;
     UINT64 WritableStart = (UINT64)KernelImageRelocatedReadOnlyDataStart - ImageAddress;
     UINT64 WritableEnd = (UINT64)KernelImageDataEnd - ImageAddress;
-    UINT64 TableSize = (UINT64)KernelImageRelocationsEnd - (UINT64)KernelImageRelocationsStart;
-    UINT64 NumberOfEntries = TableSize / sizeof(SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION);
+    UINT64 TableSize = 0;
+    UINT64 NumberOfEntries = 0;
     SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION *RelocationTable = (SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION *)KernelImageRelocationsStart;
+
+    if (0 != (KernelBaseAddress % SYSTEM_MEMORY_PAGE_SIZE))
+    {
+        LOG_ERROR(u"Apply: kernel base address %x is not page aligned", KernelBaseAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (SYSTEM_MEMORY_HIGHER_HALF_START > KernelBaseAddress)
+    {
+        LOG_ERROR(u"Apply: kernel base address %x is not in the higher half", KernelBaseAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((UINT64)KernelImageRelocationsEnd < (UINT64)KernelImageRelocationsStart)
+    {
+        LOG_ERROR(u"Apply: relocation table ends at %x before it starts at %x", (UINT64)KernelImageRelocationsEnd, (UINT64)KernelImageRelocationsStart);
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if ((WritableEnd < WritableStart) || (WritableEnd - WritableStart < sizeof(UINT64)))
+    {
+        LOG_ERROR(u"Apply: writable sections %x to %x are empty or inverted", WritableStart, WritableEnd);
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    TableSize = (UINT64)KernelImageRelocationsEnd - (UINT64)KernelImageRelocationsStart;
+    NumberOfEntries = TableSize / sizeof(SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION);
 
     if (0 != (TableSize % (sizeof(SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION))))
     {
-        LOG_ERROR(u"Relocation table size %u is not a multiple of the entry size", TableSize);
+        LOG_ERROR(u"Apply: relocation table size %u is not a multiple of the entry size", TableSize);
         Status = E_NOT_OK;
         goto Cleanup;
     }
@@ -78,22 +110,22 @@ STATUS API SystemMemoryBootstrapRelocatorApply(IN VIRTUAL_ADDRESS KernelBaseAddr
     {
         if (SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_TYPE_RELATIVE != (RelocationTable[RelocationIndex].Information & 0xFFFFFFFF))
         {
-            LOG_ERROR(u"Relocation %u has unsupported type %u", RelocationIndex, RelocationTable[RelocationIndex].Information & 0xFFFFFFFF);
-            Status = E_NOT_OK;
+            LOG_ERROR(u"Apply: relocation %u has unsupported type %u", RelocationIndex, RelocationTable[RelocationIndex].Information & 0xFFFFFFFF);
+            Status = E_NOT_SUPPORTED;
             goto Cleanup;
         }
 
         if (0 != (RelocationTable[RelocationIndex].Information >> 32))
         {
-            LOG_ERROR(u"Relocation %u refers to symbol %u", RelocationIndex, RelocationTable[RelocationIndex].Information >> 32);
-            Status = E_NOT_OK;
+            LOG_ERROR(u"Apply: relocation %u refers to symbol %u", RelocationIndex, RelocationTable[RelocationIndex].Information >> 32);
+            Status = E_NOT_SUPPORTED;
             goto Cleanup;
         }
 
         if ((RelocationTable[RelocationIndex].Offset < WritableStart) ||
-            (RelocationTable[RelocationIndex].Offset + sizeof(UINT64) > WritableEnd))
+            (RelocationTable[RelocationIndex].Offset > WritableEnd - sizeof(UINT64)))
         {
-            LOG_ERROR(u"Relocation %u writes outside the writable sections, offset: %x", RelocationIndex, RelocationTable[RelocationIndex].Offset);
+            LOG_ERROR(u"Apply: relocation %u writes outside the writable sections, offset: %x", RelocationIndex, RelocationTable[RelocationIndex].Offset);
             Status = E_NOT_OK;
             goto Cleanup;
         }

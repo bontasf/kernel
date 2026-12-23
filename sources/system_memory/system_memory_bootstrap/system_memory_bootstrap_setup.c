@@ -54,23 +54,23 @@ extern STATUS API HigherHafKernelEntry(VOID);
  *  LOCAL FUNCTION DECLARATIONS
  **************************************************************************************************/
 
-static VOID API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID);
+static STATUS API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID);
 
-static VOID API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID);
+static STATUS API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID);
 
 static STATUS API SystemMemoryBootstrapSetupFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddress);
 
 static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSICAL_ADDRESS PhysicalAddress);
 
-static VOID API SystemMemoryBootstrapSetupSetKernelBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
+static STATUS API SystemMemoryBootstrapSetupSetKernelBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
 
-static VOID API SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
+static STATUS API SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
 
-static VOID API SystemMemoryBootstrapSetupSetStackBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
+static STATUS API SystemMemoryBootstrapSetupSetStackBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation);
 
 static STATUS API SystemMemoryBootstrapSetupMemorySurvey(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation, OUT UINT64 *NumberOfNeededPages);
 
-static VOID NORETURN SystemMemoryBootstrapSetupJumpToHigherHalf
+static STATUS API SystemMemoryBootstrapSetupJumpToHigherHalf
 (
     IN SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation,
     IN PHYSICAL_ADDRESS KernelPhysicalAddress
@@ -92,21 +92,54 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
 
     if (NULL_PTR == BootstrapInformation)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"HigherHalfKernel: bootstrap information is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (0 == BootstrapInformation->MemoryDescriptorRegions)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"HigherHalfKernel: memory descriptor regions address is 0");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    SystemMemoryBootstrapSetupSetPageAttributeTable();
-    SystemMemoryBootstrapSetupSetNoExecuteFlag();
-    SystemMemoryBootstrapSetupSetKernelBaseAddress(BootstrapInformation);
-    SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(BootstrapInformation);
-    SystemMemoryBootstrapSetupSetStackBaseAddress(BootstrapInformation);
+    if (0 == BootstrapInformation->MemoryDescriptorRegionCount)
+    {
+        LOG_ERROR(u"HigherHalfKernel: memory descriptor region count is 0");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemMemoryBootstrapSetupSetPageAttributeTable();
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemMemoryBootstrapSetupSetNoExecuteFlag();
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemMemoryBootstrapSetupSetKernelBaseAddress(BootstrapInformation);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(BootstrapInformation);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemMemoryBootstrapSetupSetStackBaseAddress(BootstrapInformation);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
 
     Status = SystemMemoryBootstrapSetupMemorySurvey(BootstrapInformation, &NumberOfPagesNeeded);
     if (E_OK != Status)
@@ -129,7 +162,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
     Status = SystemMemoryBootstrapAllocatorTake(&BootstrapInformation->PageMapLevel4PhysicalAddress, 1);
     if (E_OK != Status)
     {
-        Status = E_NOT_OK;
         goto Cleanup;
     }
     MemorySet((VOID *)BootstrapInformation->PageMapLevel4PhysicalAddress, 0U, SYSTEM_MEMORY_PAGE_SIZE);
@@ -137,7 +169,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
     Status = SystemMemoryBootstrapAllocatorTake(&KernelStackBasePhysicalAddress, NumberOfPages);
     if (E_OK != Status)
     {
-        Status = E_NOT_OK;
         goto Cleanup;
     }
     MemorySet((VOID *)KernelStackBasePhysicalAddress, 0U, SYSTEM_MEMORY_PAGE_SIZE * NumberOfPages);
@@ -252,7 +283,8 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
 
     if (0 == KernelPhysicalAddress)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"HigherHalfKernel: no kernel image region in the memory map");
+        Status = E_NOT_FOUND;
         goto Cleanup;
     }
 
@@ -269,12 +301,12 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
         goto Cleanup;
     }
 
-    SystemMemoryBootstrapSetupJumpToHigherHalf(BootstrapInformation, KernelPhysicalAddress);
+    Status = SystemMemoryBootstrapSetupJumpToHigherHalf(BootstrapInformation, KernelPhysicalAddress);
 
 Cleanup:
-    LOG_INFO(u"Total failure, abort!");
     if (E_OK != Status)
     {
+        LOG_ERROR(u"HigherHalfKernel: failed with status %x, halting", Status);
         ASM(
             "cli\n\t"
             "1:\n\t"
@@ -290,22 +322,52 @@ Cleanup:
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
 
-static VOID API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID)
+static STATUS API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID)
 {
-    MsrWrite(MSR_PAGE_ATTRIBUTE_TABLE, SYSTEM_MEMORY_PAGE_ATTRIBUTE_TABLE);
+    STATUS Status = E_OK;
+
+    Status = MsrWrite(MSR_PAGE_ATTRIBUTE_TABLE, SYSTEM_MEMORY_PAGE_ATTRIBUTE_TABLE);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"SetPageAttributeTable: writing the PAT MSR failed with status %x", Status);
+    }
+
+    return Status;
 }
 
-static VOID API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID)
+static STATUS API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID)
 {
+    STATUS Status = E_OK;
     UINT64 ExtendedFeatureEnableRegister = 0;
-    MsrRead(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, &ExtendedFeatureEnableRegister);
-    MsrWrite(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, ExtendedFeatureEnableRegister | MSR_EXTENDED_FEATURE_ENABLE_NO_EXECUTE);
+
+    Status = MsrRead(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, &ExtendedFeatureEnableRegister);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"SetNoExecuteFlag: reading EFER failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = MsrWrite(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, ExtendedFeatureEnableRegister | MSR_EXTENDED_FEATURE_ENABLE_NO_EXECUTE);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"SetNoExecuteFlag: writing EFER failed with status %x", Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemMemoryBootstrapSetupFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddress)
 {
-    (VOID) PhysicalAddress;
-    return E_OK;
+    if (NULL_PTR == PhysicalAddress)
+    {
+        LOG_ERROR(u"FreePages: physical address pointer is NULL");
+        return E_INVALID_PARAMETER;
+    }
+
+    LOG_ERROR(u"FreePages: the bootstrap allocator cannot free %x", *PhysicalAddress);
+    return E_NOT_SUPPORTED;
 }
 
 static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSICAL_ADDRESS PhysicalAddress)
@@ -313,28 +375,40 @@ static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSIC
     return (VIRTUAL_ADDRESS)PhysicalAddress;
 }
 
-static VOID API SystemMemoryBootstrapSetupSetKernelBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
+static STATUS API SystemMemoryBootstrapSetupSetKernelBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
-    if (NULL_PTR != BootstrapInformation)
+    if (NULL_PTR == BootstrapInformation)
     {
-        BootstrapInformation->KernelBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_BASE_ADDRESS;
+        LOG_ERROR(u"SetKernelBaseAddress: bootstrap information is NULL");
+        return E_INVALID_PARAMETER;
     }
+
+    BootstrapInformation->KernelBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_BASE_ADDRESS;
+    return E_OK;
 }
 
-static VOID API SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
+static STATUS API SystemMemoryBootstrapSetupSetDirectMappingBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
-    if (NULL_PTR != BootstrapInformation)
+    if (NULL_PTR == BootstrapInformation)
     {
-        BootstrapInformation->DirectMapBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_DIRECT_MAP_BASE_ADDRESS;
+        LOG_ERROR(u"SetDirectMappingBaseAddress: bootstrap information is NULL");
+        return E_INVALID_PARAMETER;
     }
+
+    BootstrapInformation->DirectMapBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_DIRECT_MAP_BASE_ADDRESS;
+    return E_OK;
 }
 
-static VOID API SystemMemoryBootstrapSetupSetStackBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
+static STATUS API SystemMemoryBootstrapSetupSetStackBaseAddress(IN OUT SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
-    if (NULL_PTR != BootstrapInformation)
+    if (NULL_PTR == BootstrapInformation)
     {
-        BootstrapInformation->StackBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_BASE;
+        LOG_ERROR(u"SetStackBaseAddress: bootstrap information is NULL");
+        return E_INVALID_PARAMETER;
     }
+
+    BootstrapInformation->StackBaseAddress = SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_BASE;
+    return E_OK;
 }
 
 static STATUS API SystemMemoryBootstrapSetupMemorySurvey(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation, OUT UINT64 *NumberOfNeededPages)
@@ -344,21 +418,31 @@ static STATUS API SystemMemoryBootstrapSetupMemorySurvey(IN CONST SYSTEM_MEMORY_
     UINT64 NumberOfRanges = 0;
     MEMORY_REGION_DESCRIPTOR *MemoryRegionDescriptors = NULL_PTR;
 
-    if ((NULL_PTR == BootstrapInformation) || (NULL_PTR == NumberOfNeededPages))
+    if (NULL_PTR == BootstrapInformation)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"MemorySurvey: bootstrap information is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == NumberOfNeededPages)
+    {
+        LOG_ERROR(u"MemorySurvey: number of needed pages output is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (0 == BootstrapInformation->MemoryDescriptorRegions)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"MemorySurvey: memory descriptor regions address is 0");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (0 == BootstrapInformation->MemoryDescriptorRegionCount)
     {
-        Status = E_NOT_OK;
+        LOG_ERROR(u"MemorySurvey: memory descriptor region count is 0");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
@@ -394,7 +478,7 @@ Cleanup:
     return Status;
 }
 
-static VOID NORETURN SystemMemoryBootstrapSetupJumpToHigherHalf
+static STATUS API SystemMemoryBootstrapSetupJumpToHigherHalf
 (
     IN SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation,
     IN PHYSICAL_ADDRESS KernelPhysicalAddress
@@ -403,6 +487,43 @@ static VOID NORETURN SystemMemoryBootstrapSetupJumpToHigherHalf
     VIRTUAL_ADDRESS CalculatedNewEntry = 0;
     PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress = 0;
     VIRTUAL_ADDRESS KernelStackTop = 0;
+
+    if (NULL_PTR == BootstrapInformation)
+    {
+        LOG_ERROR(u"JumpToHigherHalf: bootstrap information is NULL");
+        return E_INVALID_PARAMETER;
+    }
+
+    if ((0 == KernelPhysicalAddress) || (0 != (KernelPhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"JumpToHigherHalf: kernel physical address %x is 0 or not page aligned", KernelPhysicalAddress);
+        return E_INVALID_PARAMETER;
+    }
+
+    if ((0 == BootstrapInformation->PageMapLevel4PhysicalAddress) || (0 != (BootstrapInformation->PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"JumpToHigherHalf: root table %x is 0 or not page aligned", BootstrapInformation->PageMapLevel4PhysicalAddress);
+        return E_INVALID_PARAMETER;
+    }
+
+    if ((SYSTEM_MEMORY_HIGHER_HALF_START > BootstrapInformation->KernelBaseAddress) || (0 != (BootstrapInformation->KernelBaseAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"JumpToHigherHalf: kernel base address %x is not a page in the higher half", BootstrapInformation->KernelBaseAddress);
+        return E_INVALID_PARAMETER;
+    }
+
+    if ((SYSTEM_MEMORY_HIGHER_HALF_START > BootstrapInformation->StackBaseAddress) || (0 != (BootstrapInformation->StackBaseAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"JumpToHigherHalf: stack base address %x is not a page in the higher half", BootstrapInformation->StackBaseAddress);
+        return E_INVALID_PARAMETER;
+    }
+
+    if ((UINT64)HigherHafKernelEntry < KernelPhysicalAddress)
+    {
+        LOG_ERROR(u"JumpToHigherHalf: entry %x lies below the kernel image at %x", (UINT64)HigherHafKernelEntry, KernelPhysicalAddress);
+        return E_INVALID_PARAMETER;
+    }
+
     CalculatedNewEntry = BootstrapInformation->KernelBaseAddress + ((UINT64)HigherHafKernelEntry - KernelPhysicalAddress);
     PageMapLevel4PhysicalAddress = BootstrapInformation->PageMapLevel4PhysicalAddress;
     KernelStackTop = BootstrapInformation->StackBaseAddress + SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_SIZE;

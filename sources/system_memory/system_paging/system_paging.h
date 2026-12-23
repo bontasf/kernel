@@ -81,4 +81,13 @@ STATUS API SystemPagingQuery
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
 
+STATUS API SystemPagingUpdateFlags
+(
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN VIRTUAL_ADDRESS VirtualAddress,
+    IN UINT64 PageCount,
+    IN UINT64 Flags,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+);
+
 #endif /* _SYSTEM_PAGING_H_ */
