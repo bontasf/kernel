@@ -21,6 +21,7 @@
 #include "system_video.h"
 #include "system_physical_memory.h"
 #include "system_virtual_memory.h"
+#include "system_slab.h"
 #include "utils.h"
 #include "console_controller.h"
 #include "system_fonts.h"
@@ -133,6 +134,11 @@ STATUS API HigherHafKernelEntry(VOID)
     }
 
     if (E_OK != SystemVirtualMemoryInit(&MemoryBootStrapInformation))
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemSlabInit())
     {
         while(1);
     }

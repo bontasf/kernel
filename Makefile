@@ -29,6 +29,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_memory/system_paging \
 			   -Isources/system_memory/system_physical_memory \
 			   -Isources/system_memory/system_virtual_memory \
+			   -Isources/system_memory/system_slab \
 			   -Isources/system_video \
 			   -Isources/application_view \
 			   -Isources/system_fonts \
@@ -63,6 +64,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_memory/system_paging/system_paging.c \
           sources/system_memory/system_physical_memory/system_physical_memory.c \
           sources/system_memory/system_virtual_memory/system_virtual_memory.c \
+          sources/system_memory/system_slab/system_slab.c \
           sources/system_video/system_video.c \
 		  sources/application_view/application_view.c \
 		  sources/system_fonts/system_fonts.c \
