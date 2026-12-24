@@ -108,6 +108,7 @@ STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION
     UINT64 FirstPageIndex = 0;
     UINT64 FirstPageFrameMetadata = 0;
     UINT64 FirstBootstrapMemoryPage = 0;
+    PHYSICAL_ADDRESS TrampolineCandidate = 0;
 
     if (NULL_PTR == BootstrapInformation)
     {
@@ -163,21 +164,23 @@ STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION
         MemoryDescriptor = &MemoryDescriptors[MemoryDescriptorIndex];
         if (MemoryDescriptor->Type == MemoryUsable)
         {
-            /**
-             * @todo Check if there would still be space after the bootstrap infromation to allocate one trampoline page
-             */
+            /* Page 0 stays unused for NULL, so a descriptor at 0 offers its second page */
+            if (0 == MemoryDescriptor->PhysicalStart)
+            {
+                TrampolineCandidate = SYSTEM_MEMORY_PAGE_SIZE;
+            }
+            else
+            {
+                TrampolineCandidate = MemoryDescriptor->PhysicalStart;
+            }
+
             if ((0 == SystemPhysicalMemoryTrampolinePhysicalAddress) &&
                 (MemoryDescriptor->PhysicalStart < SYSTEM_PHYSICAL_MEMORY_TRAMPOLINE_MAXIMUM_ADDRESS) &&
-                (MemoryDescriptor->PhysicalStart != BootstrapInformation->BootstrapAllocatorReservedRegionStartAddress))
+                (MemoryDescriptor->PhysicalStart != BootstrapInformation->BootstrapAllocatorReservedRegionStartAddress) &&
+                (((TrampolineCandidate - MemoryDescriptor->PhysicalStart) / SYSTEM_MEMORY_PAGE_SIZE) < MemoryDescriptor->PageCount) &&
+                ((TrampolineCandidate + SYSTEM_MEMORY_PAGE_SIZE) <= SYSTEM_PHYSICAL_MEMORY_TRAMPOLINE_MAXIMUM_ADDRESS))
             {
-                if (0 == MemoryDescriptor->PhysicalStart)
-                {
-                    SystemPhysicalMemoryTrampolinePhysicalAddress = 0x1000;
-                }
-                else
-                {
-                    SystemPhysicalMemoryTrampolinePhysicalAddress = MemoryDescriptor->PhysicalStart;
-                }
+                SystemPhysicalMemoryTrampolinePhysicalAddress = TrampolineCandidate;
             }
             else
             {
