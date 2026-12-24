@@ -24,7 +24,6 @@
 #include "system_memory_bootstrap_setup.h"
 #include "system_memory_types.h"
 #include "system_paging.h"
-#include "msr.h"
 #include "system_memory_bootstrap_allocator.h"
 #include "system_memory_bootstrap_relocator.h"
 #include "utils.h"
@@ -53,10 +52,6 @@ extern STATUS API HigherHafKernelEntry(VOID);
 /***************************************************************************************************
  *  LOCAL FUNCTION DECLARATIONS
  **************************************************************************************************/
-
-static STATUS API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID);
-
-static STATUS API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID);
 
 static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSICAL_ADDRESS PhysicalAddress);
 
@@ -109,13 +104,7 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
         goto Cleanup;
     }
 
-    Status = SystemMemoryBootstrapSetupSetPageAttributeTable();
-    if (E_OK != Status)
-    {
-        goto Cleanup;
-    }
-
-    Status = SystemMemoryBootstrapSetupSetNoExecuteFlag();
+    Status = SystemPagingInitProcessor();
     if (E_OK != Status)
     {
         goto Cleanup;
@@ -177,7 +166,7 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
         BootstrapInformation->StackBaseAddress,
         KernelStackBasePhysicalAddress,
         NumberOfPages,
-        SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED,
+        SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
         MemoryCacheWriteBack,
         &SystemMemoryBootstrapAllocatorTake,
         &SystemMemoryBootstrapSetupPhysicalToVirtual
@@ -201,7 +190,7 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 BootstrapInformation->DirectMapBaseAddress + MemoryDescriptor->PhysicalStart,
                 MemoryDescriptor->PhysicalStart,
                 MemoryDescriptor->PageCount,
-                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED,
+                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
                 MemoryCacheWriteBack,
                 &SystemMemoryBootstrapAllocatorTake,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
@@ -221,7 +210,7 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 BootstrapInformation->DirectMapBaseAddress + MemoryDescriptor->PhysicalStart,
                 MemoryDescriptor->PhysicalStart,
                 MemoryDescriptor->PageCount,
-                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED,
+                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
                 MemoryCacheWriteCombining,
                 &SystemMemoryBootstrapAllocatorTake,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
@@ -241,7 +230,7 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 BootstrapInformation->KernelBaseAddress,
                 MemoryDescriptor->PhysicalStart,
                 MemoryDescriptor->PageCount,
-                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED | SYSTEM_PAGING_MEMORY_FLAG_EXECUTE,
+                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_EXECUTE,
                 MemoryCacheWriteBack,
                 &SystemMemoryBootstrapAllocatorTake,
                 &SystemMemoryBootstrapSetupPhysicalToVirtual
@@ -314,42 +303,6 @@ Cleanup:
 /***************************************************************************************************
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
-
-static STATUS API SystemMemoryBootstrapSetupSetPageAttributeTable(VOID)
-{
-    STATUS Status = E_OK;
-
-    Status = MsrWrite(MSR_PAGE_ATTRIBUTE_TABLE, SYSTEM_MEMORY_PAGE_ATTRIBUTE_TABLE);
-    if (E_OK != Status)
-    {
-        LOG_ERROR(u"SetPageAttributeTable: writing the PAT MSR failed with status %x", Status);
-    }
-
-    return Status;
-}
-
-static STATUS API SystemMemoryBootstrapSetupSetNoExecuteFlag(VOID)
-{
-    STATUS Status = E_OK;
-    UINT64 ExtendedFeatureEnableRegister = 0;
-
-    Status = MsrRead(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, &ExtendedFeatureEnableRegister);
-    if (E_OK != Status)
-    {
-        LOG_ERROR(u"SetNoExecuteFlag: reading EFER failed with status %x", Status);
-        goto Cleanup;
-    }
-
-    Status = MsrWrite(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, ExtendedFeatureEnableRegister | MSR_EXTENDED_FEATURE_ENABLE_NO_EXECUTE);
-    if (E_OK != Status)
-    {
-        LOG_ERROR(u"SetNoExecuteFlag: writing EFER failed with status %x", Status);
-        goto Cleanup;
-    }
-
-Cleanup:
-    return Status;
-}
 
 static VIRTUAL_ADDRESS API SystemMemoryBootstrapSetupPhysicalToVirtual(IN PHYSICAL_ADDRESS PhysicalAddress)
 {

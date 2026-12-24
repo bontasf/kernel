@@ -33,9 +33,8 @@
 
 /* SystemVirtualMemoryMapPages flags */
 #define SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE        (1ULL << 0)
-#define SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE           (1ULL << 2)
-#define SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED    (1ULL << 3)
-#define SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE         (1ULL << 4)
+#define SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE           (1ULL << 1)
+#define SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE         (1ULL << 2)
 
 /***************************************************************************************************
  *  TYPES

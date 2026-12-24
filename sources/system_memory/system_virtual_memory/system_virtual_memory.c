@@ -498,7 +498,7 @@ static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName
     STATUS Status = E_OK;
     UINT64 Result = 0;
     UINT64 KnownFlags = SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE | SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE |
-                        SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED | SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE;
+                        SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE;
 
     if (NULL_PTR == FunctionName)
     {
@@ -529,11 +529,6 @@ static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName
     if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE))
     {
         Result |= SYSTEM_PAGING_MEMORY_FLAG_EXECUTE;
-    }
-
-    if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED))
-    {
-        Result |= SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED;
     }
 
     if (0 != (Flags & SYSTEM_VIRTUAL_MEMORY_FLAG_USER_MODE))
@@ -567,11 +562,6 @@ static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT 
     if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE))
     {
         Result |= SYSTEM_VIRTUAL_MEMORY_FLAG_EXECUTE;
-    }
-
-    if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED))
-    {
-        Result |= SYSTEM_VIRTUAL_MEMORY_FLAG_GLOBAL_ENABLED;
     }
 
     if (0 != (PagingFlags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE))

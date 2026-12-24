@@ -372,9 +372,6 @@ STATUS API SystemPhysicalMemoryFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddres
     if (0 == SystemPhysicalMemoryPageFrameMetadata[PageIndex].ReferenceCount)
     {
         SystemPhysicalMemoryPageFrameMetadata[PageIndex].Flags &= (~SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_USED_FLAG);
-        MemorySet((VOID *)PhysicalToVirtual(PageIndex * SYSTEM_MEMORY_PAGE_SIZE),
-                    0U,
-                    (1ULL << SystemPhysicalMemoryPageFrameMetadata[PageIndex].Order) * SYSTEM_MEMORY_PAGE_SIZE);
         Status = SystemPhysicalMemoryMergeFreeBlock(PageIndex);
         if (E_OK != Status)
         {
@@ -396,6 +393,13 @@ STATUS API SystemPhysicalMemoryIncreaseReferenceCount(IN PHYSICAL_ADDRESS Physic
     Status = SystemPhysicalMemoryCheckAllocatedBlock(u"IncreaseReferenceCount", PhysicalAddress, &PageIndex);
     if (E_OK != Status)
     {
+        goto Cleanup;
+    }
+
+    if (0 != SystemPhysicalMemoryPageFrameMetadata[PageIndex].Order)
+    {
+        LOG_ERROR(u"IncreaseReferenceCount: %x is a block of %u frames, only single frames can be shared", PhysicalAddress, 1ULL << SystemPhysicalMemoryPageFrameMetadata[PageIndex].Order);
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
@@ -519,6 +523,41 @@ STATUS API SystemPhysicalMemoryGetTrampolinePage(OUT PHYSICAL_ADDRESS *PhysicalA
     }
 
     *PhysicalAddress = SystemPhysicalMemoryTrampolinePhysicalAddress;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemPhysicalMemoryGetBlockPageCount
+(
+    IN PHYSICAL_ADDRESS PhysicalAddress,
+    OUT UINT64 *PageCount
+)
+{
+    STATUS Status = E_OK;
+    UINT64 PageIndex = 0;
+
+    if (NULL_PTR == PageCount)
+    {
+        LOG_ERROR(u"GetBlockPageCount: page count output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *PageCount)
+    {
+        LOG_ERROR(u"GetBlockPageCount: page count output is not 0 on entry: %u", *PageCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemPhysicalMemoryCheckAllocatedBlock(u"GetBlockPageCount", PhysicalAddress, &PageIndex);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    *PageCount = 1ULL << SystemPhysicalMemoryPageFrameMetadata[PageIndex].Order;
 
 Cleanup:
     return Status;
@@ -972,6 +1011,9 @@ static STATUS API SystemPhysicalMemoryAllocatePagesFromZone(IN SYSTEM_PHYSICAL_M
     PageIndexFrameMetadata->Flags |= SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_USED_FLAG;
     PageIndexFrameMetadata->Order = AllocatedOrder;
     PageIndexFrameMetadata->ReferenceCount = 1;
+    MemorySet((VOID *)PhysicalToVirtual(PageIndex * SYSTEM_MEMORY_PAGE_SIZE),
+              0U,
+              (1ULL << AllocatedOrder) * SYSTEM_MEMORY_PAGE_SIZE);
 
     *PhysicalAddress = PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
 

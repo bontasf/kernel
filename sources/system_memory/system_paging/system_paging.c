@@ -23,6 +23,7 @@
 
 #include "system_paging.h"
 #include "utils.h"
+#include "msr.h"
 #include "system_log.h"
 
 /***************************************************************************************************
@@ -39,15 +40,23 @@
 #define SYSTEM_PAGING_ENTRY_CACHE_DISABLE_MASK          (1ULL << 4ULL)
 #define SYSTEM_PAGING_ENTRY_PAGE_SIZE_MASK              (1ULL << 7ULL)
 #define SYSTEM_PAGING_ENTRY_PAGE_ATTRIBUTE_TABLE_MASK   (1ULL << 7ULL)
-#define SYSTEM_PAGING_ENTRY_GLOBAL_ENABLE_MASK          (1ULL << 8ULL)
 #define SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK        (1ULL << 63ULL)
 #define SYSTEM_PAGING_ENTRY_ADDRESS_MASK                (0x000FFFFFFFFFF000ULL)
+
+/* Processor state the page tables rely on */
+#define SYSTEM_PAGING_CONTROL_REGISTER_0_WRITE_PROTECT          (1ULL << 16ULL)
+#define SYSTEM_PAGING_CONTROL_REGISTER_4_PAGE_GLOBAL_ENABLE     (1ULL << 7ULL)
+#define SYSTEM_PAGING_CPUID_FEATURES_LEAF                       (0x00000001U)
+#define SYSTEM_PAGING_CPUID_FEATURES_EDX_PAGE_ATTRIBUTE_TABLE   (1U << 16U)
+#define SYSTEM_PAGING_CPUID_EXTENDED_MAXIMUM_LEAF               (0x80000000U)
+#define SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_LEAF              (0x80000001U)
+#define SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_EDX_NO_EXECUTE    (1U << 20U)
 
 /* Highest physical address a page table entry can hold, plus one */
 #define SYSTEM_PAGING_PHYSICAL_ADDRESS_LIMIT            (1ULL << 52ULL)
 
 #define SYSTEM_PAGING_MEMORY_FLAGS_ALL                  (SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_EXECUTE | \
-                                                         SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED | SYSTEM_PAGING_MEMORY_FLAG_USER_MODE)
+                                                         SYSTEM_PAGING_MEMORY_FLAG_USER_MODE)
 #define SYSTEM_PAGING_MEMORY_FLAGS_UPDATABLE            (SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE | SYSTEM_PAGING_MEMORY_FLAG_EXECUTE)
 
 /***************************************************************************************************
@@ -119,6 +128,73 @@ static STATUS API SystemPagingDestroyTable
  *  PUBLIC FUNCTIONS
  **************************************************************************************************/
 
+STATUS API SystemPagingInitProcessor(VOID)
+{
+    STATUS Status = E_OK;
+    UINT32 Eax = 0;
+    UINT32 Ebx = 0;
+    UINT32 Ecx = 0;
+    UINT32 Edx = 0;
+    UINT64 ExtendedFeatureEnableRegister = 0;
+    UINT64 ControlRegister = 0;
+
+    ASM("cpuid" : "=a"(Eax), "=b"(Ebx), "=c"(Ecx), "=d"(Edx) : "a"(SYSTEM_PAGING_CPUID_FEATURES_LEAF), "c"(0U));
+    if (0 == (Edx & SYSTEM_PAGING_CPUID_FEATURES_EDX_PAGE_ATTRIBUTE_TABLE))
+    {
+        LOG_ERROR(u"InitProcessor: the processor has no page attribute table, CPUID EDX %x", (UINT64)Edx);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    ASM("cpuid" : "=a"(Eax), "=b"(Ebx), "=c"(Ecx), "=d"(Edx) : "a"(SYSTEM_PAGING_CPUID_EXTENDED_MAXIMUM_LEAF), "c"(0U));
+    if (Eax < SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_LEAF)
+    {
+        LOG_ERROR(u"InitProcessor: CPUID has no extended features leaf, highest extended leaf %x", (UINT64)Eax);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    ASM("cpuid" : "=a"(Eax), "=b"(Ebx), "=c"(Ecx), "=d"(Edx) : "a"(SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_LEAF), "c"(0U));
+    if (0 == (Edx & SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_EDX_NO_EXECUTE))
+    {
+        LOG_ERROR(u"InitProcessor: the processor has no no-execute bit, CPUID EDX %x", (UINT64)Edx);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = MsrWrite(MSR_PAGE_ATTRIBUTE_TABLE, SYSTEM_MEMORY_PAGE_ATTRIBUTE_TABLE);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"InitProcessor: writing the PAT MSR failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = MsrRead(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, &ExtendedFeatureEnableRegister);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"InitProcessor: reading EFER failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = MsrWrite(MSR_EXTENDED_FEATURE_ENABLE_REGISTER, ExtendedFeatureEnableRegister | MSR_EXTENDED_FEATURE_ENABLE_NO_EXECUTE);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"InitProcessor: writing EFER failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    ASM("mov %%cr0, %0" : "=r"(ControlRegister));
+    ControlRegister |= SYSTEM_PAGING_CONTROL_REGISTER_0_WRITE_PROTECT;
+    ASM("mov %0, %%cr0" : : "r"(ControlRegister) : "memory");
+
+    ASM("mov %%cr4, %0" : "=r"(ControlRegister));
+    ControlRegister &= (~SYSTEM_PAGING_CONTROL_REGISTER_4_PAGE_GLOBAL_ENABLE);
+    ASM("mov %0, %%cr4" : : "r"(ControlRegister) : "memory");
+
+Cleanup:
+    return Status;
+}
+
 STATUS API SystemPagingMapPages
 (
     IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
@@ -127,7 +203,7 @@ STATUS API SystemPagingMapPages
     IN UINT64 PageCount,
     IN UINT64 Flags,
     IN MEMORY_CACHE_TYPE MemoryCacheType,
-    IN OPTIONAL SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
+    IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 )
 {
@@ -255,10 +331,6 @@ STATUS API SystemPagingMapPages
         if (0 == (Flags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE))
         {
             PageTableEntry |= SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK;
-        }
-        if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED))
-        {
-            PageTableEntry |= SYSTEM_PAGING_ENTRY_GLOBAL_ENABLE_MASK;
         }
         if (0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_USER_MODE))
         {
@@ -434,11 +506,6 @@ STATUS API SystemPagingQuery
         if ((0 != (WalkEntry & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK)) && (TRUE == WalkResult.IsUserReachable))
         {
             FlagsResult |= SYSTEM_PAGING_MEMORY_FLAG_USER_MODE;
-        }
-
-        if (0 != (WalkEntry & SYSTEM_PAGING_ENTRY_GLOBAL_ENABLE_MASK))
-        {
-            FlagsResult |= SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED;
         }
 
         if (0 == (WalkEntry & SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK))

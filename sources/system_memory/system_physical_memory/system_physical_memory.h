@@ -49,4 +49,10 @@ STATUS API SystemPhysicalMemoryFreePool(IN OUT VOID **Buffer, IN CONST UINT64 Si
 
 STATUS API SystemPhysicalMemoryGetTrampolinePage(OUT PHYSICAL_ADDRESS *PhysicalAddress);
 
+STATUS API SystemPhysicalMemoryGetBlockPageCount
+(
+    IN PHYSICAL_ADDRESS PhysicalAddress,
+    OUT UINT64 *PageCount
+);
+
 #endif /* _SYSTEM_PHYSICAL_MEMORY_H_ */

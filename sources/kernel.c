@@ -81,6 +81,9 @@ KERNEL_BOOT_INFORMATION KernelBootInformation;
 STATUS API HigherHafKernelEntry(VOID)
 {
     SYSTEM_VIRTUAL_MEMORY_SPACE *KernelMemorySpace = NULL_PTR;
+    LogInit();
+    LogRegisterConsumer(UartLogConsumer);
+
     LOG_INFO(u"Hello from above\n");
     LOG_INFO(u"Current Address :%x", (UINT64)HigherHafKernelEntry);
     KernelDirectMappingVirtualOffset = MemoryBootStrapInformation.DirectMapBaseAddress;

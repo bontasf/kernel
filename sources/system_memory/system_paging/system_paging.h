@@ -33,9 +33,8 @@
 
 /* SystemPagingMapPages flags */
 #define SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE        (1ULL << 0)
-#define SYSTEM_PAGING_MEMORY_FLAG_EXECUTE           (1ULL << 2)
-#define SYSTEM_PAGING_MEMORY_FLAG_GLOBAL_ENABLED    (1ULL << 3)
-#define SYSTEM_PAGING_MEMORY_FLAG_USER_MODE         (1ULL << 4)
+#define SYSTEM_PAGING_MEMORY_FLAG_EXECUTE           (1ULL << 1)
+#define SYSTEM_PAGING_MEMORY_FLAG_USER_MODE         (1ULL << 2)
 
 /***************************************************************************************************
  *  TYPES
@@ -49,6 +48,8 @@ typedef VIRTUAL_ADDRESS API (*SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL)(IN CONST PHYSIC
  *  PUBLIC FUNCTIONS
  **************************************************************************************************/
 
+STATUS API SystemPagingInitProcessor(VOID);
+
 STATUS API SystemPagingMapPages
 (
     IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
@@ -57,7 +58,7 @@ STATUS API SystemPagingMapPages
     IN UINT64 PageCount,
     IN UINT64 Flags,
     IN MEMORY_CACHE_TYPE MemoryCacheType,
-    IN OPTIONAL SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
+    IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
 
