@@ -37,6 +37,9 @@
 
 #define SYSTEM_VIRTUAL_MEMORY_SLOTS_PER_SLAB (126ULL)
 
+#define SYSTEM_VIRTUAL_MEMORY_ROOT_ADDRESS_MASK (0x000FFFFFFFFFF000ULL)
+#define SYSTEM_VIRTUAL_MEMORY_LOWER_HALF_ROOT_ENTRY_COUNT (256ULL)
+
 /***************************************************************************************************
  *  TYPES
  **************************************************************************************************/
@@ -82,6 +85,13 @@ static SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *SystemVirtualMemorySpaceSlab = NULL_PTR
 
 static STATUS API SystemVirtualMemoryCheckSpace(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace);
 
+static STATUS API SystemVirtualMemoryCheckHalf
+(
+    IN CONST CHAR16 *FunctionName,
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN VIRTUAL_ADDRESS VirtualAddress
+);
+
 static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName, IN UINT64 Flags, OUT UINT64 *PagingFlags);
 
 static STATUS API SystemVirtualMemoryFromPagingFlags(IN UINT64 PagingFlags, OUT UINT64 *Flags);
@@ -111,6 +121,8 @@ static STATUS API SystemVirtualMemoryFindSpaceSlot
 STATUS API SystemVirtualMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION *BootstrapInformation)
 {
     STATUS Status = E_OK;
+    UINT64 LoadedPageMapLevel4 = 0;
+    UINT64 *PageMapLevel4 = NULL_PTR;
 
     if (NULL_PTR == BootstrapInformation)
     {
@@ -133,9 +145,26 @@ STATUS API SystemVirtualMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION 
         goto Cleanup;
     }
 
+    ASM("mov %%cr3, %0" : "=r"(LoadedPageMapLevel4));
+    if ((LoadedPageMapLevel4 & SYSTEM_VIRTUAL_MEMORY_ROOT_ADDRESS_MASK) != BootstrapInformation->PageMapLevel4PhysicalAddress)
+    {
+        LOG_ERROR(u"Init: the loaded root table %x is not the bootstrap's %x", LoadedPageMapLevel4, BootstrapInformation->PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     SystemVirtualMemorySpaceSlab = NULL_PTR;
     SystemVirtualMemoryKernelSpace.PageMapLevel4PhysicalAddress = BootstrapInformation->PageMapLevel4PhysicalAddress;
     SystemVirtualMemoryKernelSpace.PageMapLevel4VirtualAddress = PhysicalToVirtual(BootstrapInformation->PageMapLevel4PhysicalAddress);
+
+    /* The lower half held the image at its load address for the jump; the kernel space keeps none */
+    PageMapLevel4 = (UINT64 *)SystemVirtualMemoryKernelSpace.PageMapLevel4VirtualAddress;
+    for (UINT64 PageMapLevel4Index = 0; PageMapLevel4Index < SYSTEM_VIRTUAL_MEMORY_LOWER_HALF_ROOT_ENTRY_COUNT; PageMapLevel4Index ++)
+    {
+        PageMapLevel4[PageMapLevel4Index] = 0;
+    }
+
+    ASM("mov %0, %%cr3" : : "r"(LoadedPageMapLevel4) : "memory");
 
 Cleanup:
     return Status;
@@ -319,6 +348,12 @@ STATUS API SystemVirtualMemoryMapPages
         goto Cleanup;
     }
 
+    Status = SystemVirtualMemoryCheckHalf(u"MapPages", VirtualMemorySpace, VirtualAddress);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
     if (0 == VirtualAddress)
     {
         LOG_ERROR(u"MapPages: virtual address is 0");
@@ -370,6 +405,12 @@ STATUS API SystemVirtualMemoryUnmapPages
         goto Cleanup;
     }
 
+    Status = SystemVirtualMemoryCheckHalf(u"UnmapPages", VirtualMemorySpace, VirtualAddress);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
     Status = SystemPagingUnmapPages
     (
         VirtualMemorySpace->PageMapLevel4PhysicalAddress,
@@ -394,6 +435,12 @@ STATUS API SystemVirtualMemoryUpdateFlags
     UINT64 PagingFlags = 0;
 
     Status = SystemVirtualMemoryCheckSpace(u"UpdateFlags", VirtualMemorySpace);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualMemoryCheckHalf(u"UpdateFlags", VirtualMemorySpace, VirtualAddress);
     if (E_OK != Status)
     {
         goto Cleanup;
@@ -488,6 +535,40 @@ static STATUS API SystemVirtualMemoryCheckSpace(IN CONST CHAR16 *FunctionName, I
         goto Cleanup;
     }
 
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemVirtualMemoryCheckHalf
+(
+    IN CONST CHAR16 *FunctionName,
+    IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *VirtualMemorySpace,
+    IN VIRTUAL_ADDRESS VirtualAddress
+)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CheckHalf: function name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"%s: space is NULL", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((VirtualAddress >= SYSTEM_MEMORY_HIGHER_HALF_START) && (&SystemVirtualMemoryKernelSpace != VirtualMemorySpace))
+    {
+        LOG_ERROR(u"%s: %x is in the kernel half, which only the kernel space maps", FunctionName, VirtualAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
 Cleanup:
     return Status;

@@ -52,6 +52,10 @@
 #define SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_LEAF              (0x80000001U)
 #define SYSTEM_PAGING_CPUID_EXTENDED_FEATURES_EDX_NO_EXECUTE    (1U << 20U)
 
+/* Root entries */
+#define SYSTEM_PAGING_ROOT_ENTRY_COUNT                  (512ULL)
+#define SYSTEM_PAGING_KERNEL_HALF_FIRST_ROOT_ENTRY      (256ULL)
+
 /* Highest physical address a page table entry can hold, plus one */
 #define SYSTEM_PAGING_PHYSICAL_ADDRESS_LIMIT            (1ULL << 52ULL)
 
@@ -77,6 +81,7 @@ typedef struct _SYSTEM_PAGING_WALK_RESULT
     UINT64 *Entry;
     SYSTEM_PAGING_PAGE_LEVEL PageLevel;
     BOOLEAN IsUserReachable;
+    BOOLEAN IsExecutable;
 } SYSTEM_PAGING_WALK_RESULT;
 
 /***************************************************************************************************
@@ -93,6 +98,13 @@ static STATUS API SystemPagingCheckRange
 );
 
 static STATUS API SystemPagingCheckCacheType(IN CONST CHAR16 *FunctionName, IN MEMORY_CACHE_TYPE MemoryCacheType);
+
+static STATUS API SystemPagingCheckUnloadedRoot
+(
+    IN CONST CHAR16 *FunctionName,
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+);
 
 static STATUS API SystemPagingInvalidatePage(IN VIRTUAL_ADDRESS VirtualAddress);
 
@@ -310,6 +322,14 @@ STATUS API SystemPagingMapPages
             goto Cleanup;
         }
 
+        if ((0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE)) && (FALSE == WalkResult.IsExecutable))
+        {
+            LOG_ERROR(u"MapPages: a table above %x forbids execution", CurrentVirtualAddress);
+            FailedMapIndex = PageIndex;
+            Status = E_INVALID_PARAMETER;
+            goto Cleanup;
+        }
+
         PageTableEntry = (CurrentPhysicalAddress & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
         PageTableEntry |= SYSTEM_PAGING_ENTRY_PRESENT_MASK;
         if (0 != (((UINT64)MemoryCacheType) & (1ULL << 0ULL)))
@@ -508,7 +528,7 @@ STATUS API SystemPagingQuery
             FlagsResult |= SYSTEM_PAGING_MEMORY_FLAG_USER_MODE;
         }
 
-        if (0 == (WalkEntry & SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK))
+        if ((0 == (WalkEntry & SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK)) && (TRUE == WalkResult.IsExecutable))
         {
             FlagsResult |= SYSTEM_PAGING_MEMORY_FLAG_EXECUTE;
         }
@@ -590,6 +610,13 @@ STATUS API SystemPagingUpdateFlags
             LOG_ERROR(u"UpdateFlags: %x is not a mapped 4 KiB page, status %x", CurrentVirtualAddress, Status);
             goto Cleanup;
         }
+
+        if ((0 != (Flags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE)) && (FALSE == WalkResult.IsExecutable))
+        {
+            LOG_ERROR(u"UpdateFlags: a table above %x forbids execution", CurrentVirtualAddress);
+            Status = E_INVALID_PARAMETER;
+            goto Cleanup;
+        }
     }
 
     /* Second pass: write each entry and drop its stale translation */
@@ -626,6 +653,106 @@ STATUS API SystemPagingUpdateFlags
         {
             goto Cleanup;
         }
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemPagingFillKernelHalf
+(
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+)
+{
+    STATUS Status = E_OK;
+    UINT64 *PageMapLevel4 = NULL_PTR;
+    PHYSICAL_ADDRESS TablePhysicalAddress = 0;
+
+    Status = SystemPagingCheckUnloadedRoot(u"FillKernelHalf", PageMapLevel4PhysicalAddress, PhysicalToVirtual);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == AllocatePages)
+    {
+        LOG_ERROR(u"FillKernelHalf: allocate pages callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    PageMapLevel4 = (UINT64 *)PhysicalToVirtual(PageMapLevel4PhysicalAddress);
+    for (UINT64 PageMapLevel4Index = SYSTEM_PAGING_KERNEL_HALF_FIRST_ROOT_ENTRY; PageMapLevel4Index < SYSTEM_PAGING_ROOT_ENTRY_COUNT; PageMapLevel4Index ++)
+    {
+        if (0 == (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
+        {
+            TablePhysicalAddress = 0;
+            Status = AllocatePages(&TablePhysicalAddress, 1);
+            if (E_OK != Status)
+            {
+                LOG_ERROR(u"FillKernelHalf: no frame for the table of root entry %u, status %x", PageMapLevel4Index, Status);
+                Status = E_OUT_OF_MEMORY;
+                goto Cleanup;
+            }
+
+            MemorySet((VOID *)PhysicalToVirtual(TablePhysicalAddress), 0, SYSTEM_MEMORY_PAGE_SIZE);
+            PageMapLevel4[PageMapLevel4Index] = TablePhysicalAddress | SYSTEM_PAGING_ENTRY_READ_WRITE_MASK | SYSTEM_PAGING_ENTRY_PRESENT_MASK;
+        }
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemPagingSetRootEntriesNoExecute
+(
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN UINT64 FirstRootEntry,
+    IN UINT64 RootEntryCount,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+)
+{
+    STATUS Status = E_OK;
+    UINT64 *PageMapLevel4 = NULL_PTR;
+
+    Status = SystemPagingCheckUnloadedRoot(u"SetRootEntriesNoExecute", PageMapLevel4PhysicalAddress, PhysicalToVirtual);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if ((FirstRootEntry < SYSTEM_PAGING_KERNEL_HALF_FIRST_ROOT_ENTRY) || (FirstRootEntry >= SYSTEM_PAGING_ROOT_ENTRY_COUNT))
+    {
+        LOG_ERROR(u"SetRootEntriesNoExecute: root entry %u is not in the kernel half", FirstRootEntry);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == RootEntryCount) || (RootEntryCount > (SYSTEM_PAGING_ROOT_ENTRY_COUNT - FirstRootEntry)))
+    {
+        LOG_ERROR(u"SetRootEntriesNoExecute: %u root entries from %u is 0 or passes the last entry", RootEntryCount, FirstRootEntry);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    PageMapLevel4 = (UINT64 *)PhysicalToVirtual(PageMapLevel4PhysicalAddress);
+
+    /* First pass: every entry must have its table before anything changes */
+    for (UINT64 PageMapLevel4Index = FirstRootEntry; PageMapLevel4Index < (FirstRootEntry + RootEntryCount); PageMapLevel4Index ++)
+    {
+        if (0 == (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
+        {
+            LOG_ERROR(u"SetRootEntriesNoExecute: root entry %u is not present", PageMapLevel4Index);
+            Status = E_NOT_FOUND;
+            goto Cleanup;
+        }
+    }
+
+    for (UINT64 PageMapLevel4Index = FirstRootEntry; PageMapLevel4Index < (FirstRootEntry + RootEntryCount); PageMapLevel4Index ++)
+    {
+        PageMapLevel4[PageMapLevel4Index] |= SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK;
     }
 
 Cleanup:
@@ -800,6 +927,49 @@ static STATUS API SystemPagingCheckCacheType(IN CONST CHAR16 *FunctionName, IN M
             LOG_ERROR(u"%s: unknown memory cache type %u", FunctionName, (UINT64)MemoryCacheType);
             Status = E_INVALID_PARAMETER;
             break;
+    }
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemPagingCheckUnloadedRoot
+(
+    IN CONST CHAR16 *FunctionName,
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+)
+{
+    STATUS Status = E_OK;
+    PHYSICAL_ADDRESS LoadedPageMapLevel4PhysicalAddress = 0;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CheckUnloadedRoot: function name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"%s: root table %x is 0 or not page aligned", FunctionName, PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"%s: physical to virtual callback is NULL", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    ASM("mov %%cr3, %0" : "=r"(LoadedPageMapLevel4PhysicalAddress));
+    if (PageMapLevel4PhysicalAddress == (LoadedPageMapLevel4PhysicalAddress & SYSTEM_PAGING_ENTRY_ADDRESS_MASK))
+    {
+        LOG_ERROR(u"%s: root table %x is loaded on this core", FunctionName, PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
 
 Cleanup:
@@ -1083,6 +1253,9 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
     WalkResult->IsUserReachable = (0 != (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK)) &&
                                   (0 != (PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK)) &&
                                   (0 != (PageDirectory[PageDirectoryIndex] & SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK));
+    WalkResult->IsExecutable = (0 == (PageMapLevel4[PageMapLevel4Index] & SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK)) &&
+                               (0 == (PageDirectoryPointerTable[PageDirectoryPointerTableIndex] & SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK)) &&
+                               (0 == (PageDirectory[PageDirectoryIndex] & SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK));
 
 Cleanup:
     if ((E_OK != Status) && (NULL_PTR != WalkResult))
@@ -1090,6 +1263,7 @@ Cleanup:
         WalkResult->Entry = NULL_PTR;
         WalkResult->PageLevel = SystemPagingPageLevelInvalid;
         WalkResult->IsUserReachable = FALSE;
+        WalkResult->IsExecutable = FALSE;
     }
 
     return Status;

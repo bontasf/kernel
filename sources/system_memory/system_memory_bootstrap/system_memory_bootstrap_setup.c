@@ -41,6 +41,13 @@
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_DIRECT_MAP_BASE_ADDRESS   (0xFFFF800000000000ULL)
 
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_TOP          (0xFFFFFFFFFFFFF000ULL)
+/* Kernel-half root entries that never hold code: the direct map, the kernel region and the device region, the interrupt stacks, the static arena */
+#define SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_HALF_ROOT_ENTRY_COUNT        (256ULL)
+#define SYSTEM_MEMORY_BOOTSTRAP_SETUP_DATA_REGIONS_FIRST_ROOT_ENTRY       (256ULL)
+#define SYSTEM_MEMORY_BOOTSTRAP_SETUP_DATA_REGIONS_ROOT_ENTRY_COUNT       (128ULL)
+#define SYSTEM_MEMORY_BOOTSTRAP_SETUP_INTERRUPT_STACKS_ROOT_ENTRY         (448ULL)
+#define SYSTEM_MEMORY_BOOTSTRAP_SETUP_STATIC_ARENA_ROOT_ENTRY             (510ULL)
+
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_BASE         (SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_TOP - SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_SIZE)
 
 /***************************************************************************************************
@@ -270,6 +277,36 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
         goto Cleanup;
     }
 
+    Status = SystemPagingFillKernelHalf(BootstrapInformation->PageMapLevel4PhysicalAddress, &SystemMemoryBootstrapAllocatorTake, &SystemMemoryBootstrapSetupPhysicalToVirtual);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemPagingSetRootEntriesNoExecute
+    (
+        BootstrapInformation->PageMapLevel4PhysicalAddress,
+        SYSTEM_MEMORY_BOOTSTRAP_SETUP_DATA_REGIONS_FIRST_ROOT_ENTRY,
+        SYSTEM_MEMORY_BOOTSTRAP_SETUP_DATA_REGIONS_ROOT_ENTRY_COUNT,
+        &SystemMemoryBootstrapSetupPhysicalToVirtual
+    );
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemPagingSetRootEntriesNoExecute(BootstrapInformation->PageMapLevel4PhysicalAddress, SYSTEM_MEMORY_BOOTSTRAP_SETUP_INTERRUPT_STACKS_ROOT_ENTRY, 1, &SystemMemoryBootstrapSetupPhysicalToVirtual);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemPagingSetRootEntriesNoExecute(BootstrapInformation->PageMapLevel4PhysicalAddress, SYSTEM_MEMORY_BOOTSTRAP_SETUP_STATIC_ARENA_ROOT_ENTRY, 1, &SystemMemoryBootstrapSetupPhysicalToVirtual);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
     Status = SystemMemoryBootstrapAllocatorClose(&BootstrapInformation->BootstrapAllocatorReservedRegionStartAddress, &BootstrapInformation->BootstrapAllocatorReservedNumberOfPages);
     if (E_OK != Status)
     {
@@ -414,7 +451,8 @@ static STATUS API SystemMemoryBootstrapSetupMemorySurvey(IN CONST SYSTEM_MEMORY_
     }
 
     NumberOfRanges = BootstrapInformation->MemoryDescriptorRegionCount + 2;
-    *NumberOfNeededPages = (NumberOfPages / 511) + (6 * NumberOfRanges) + (SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_SIZE / SYSTEM_MEMORY_PAGE_SIZE) + 1;
+    *NumberOfNeededPages = (NumberOfPages / 511) + (6 * NumberOfRanges) + (SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_SIZE / SYSTEM_MEMORY_PAGE_SIZE) + 1 +
+                           SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_HALF_ROOT_ENTRY_COUNT;
 
 Cleanup:
     if (E_OK != Status)

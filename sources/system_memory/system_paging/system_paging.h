@@ -89,6 +89,21 @@ STATUS API SystemPagingUpdateFlags
     IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
 );
 
+STATUS API SystemPagingFillKernelHalf
+(
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN SYSTEM_PAGING_ALLOCATE_PAGES AllocatePages,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+);
+
+STATUS API SystemPagingSetRootEntriesNoExecute
+(
+    IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
+    IN UINT64 FirstRootEntry,
+    IN UINT64 RootEntryCount,
+    IN SYSTEM_PAGING_PHYSICAL_TO_VIRTUAL PhysicalToVirtual
+);
+
 STATUS API SystemPagingDestroyLowerHalf
 (
     IN PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress,
