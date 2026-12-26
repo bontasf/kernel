@@ -30,6 +30,11 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_memory/system_physical_memory \
 			   -Isources/system_memory/system_virtual_memory \
 			   -Isources/system_memory/system_slab \
+			   -Isources/system_memory/system_heap \
+			   -Isources/system_memory/system_virtual_range \
+			   -Isources/system_memory/system_kernel_stack \
+			   -Isources/system_memory/system_device_memory \
+			   -Isources/system_memory/system_dma_region \
 			   -Isources/system_video \
 			   -Isources/application_view \
 			   -Isources/system_fonts \
@@ -65,6 +70,11 @@ SOURCES = sources/kernel.c \
           sources/system_memory/system_physical_memory/system_physical_memory.c \
           sources/system_memory/system_virtual_memory/system_virtual_memory.c \
           sources/system_memory/system_slab/system_slab.c \
+          sources/system_memory/system_heap/system_heap.c \
+          sources/system_memory/system_virtual_range/system_virtual_range.c \
+          sources/system_memory/system_kernel_stack/system_kernel_stack.c \
+          sources/system_memory/system_device_memory/system_device_memory.c \
+          sources/system_memory/system_dma_region/system_dma_region.c \
           sources/system_video/system_video.c \
 		  sources/application_view/application_view.c \
 		  sources/system_fonts/system_fonts.c \

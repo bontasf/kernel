@@ -89,7 +89,7 @@ STATUS API SystemMemoryBootstrapRelocatorApply(IN VIRTUAL_ADDRESS KernelBaseAddr
         goto Cleanup;
     }
 
-    if ((WritableEnd < WritableStart) || (WritableEnd - WritableStart < sizeof(UINT64)))
+    if ((WritableEnd < WritableStart) || ((WritableEnd - WritableStart) < sizeof(UINT64)))
     {
         LOG_ERROR(u"Apply: writable sections %x to %x are empty or inverted", WritableStart, WritableEnd);
         Status = E_NOT_OK;
@@ -99,7 +99,7 @@ STATUS API SystemMemoryBootstrapRelocatorApply(IN VIRTUAL_ADDRESS KernelBaseAddr
     TableSize = (UINT64)KernelImageRelocationsEnd - (UINT64)KernelImageRelocationsStart;
     NumberOfEntries = TableSize / sizeof(SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION);
 
-    if (0 != (TableSize % (sizeof(SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION))))
+    if (0 != (TableSize % sizeof(SYSTEM_MEMORY_BOOTSTRAP_RELOCATOR_RELOCATION)))
     {
         LOG_ERROR(u"Apply: relocation table size %u is not a multiple of the entry size", TableSize);
         Status = E_NOT_OK;
@@ -123,7 +123,7 @@ STATUS API SystemMemoryBootstrapRelocatorApply(IN VIRTUAL_ADDRESS KernelBaseAddr
         }
 
         if ((RelocationTable[RelocationIndex].Offset < WritableStart) ||
-            (RelocationTable[RelocationIndex].Offset > WritableEnd - sizeof(UINT64)))
+            (RelocationTable[RelocationIndex].Offset > (WritableEnd - sizeof(UINT64))))
         {
             LOG_ERROR(u"Apply: relocation %u writes outside the writable sections, offset: %x", RelocationIndex, RelocationTable[RelocationIndex].Offset);
             Status = E_NOT_OK;

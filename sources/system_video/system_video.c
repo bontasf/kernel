@@ -19,7 +19,8 @@
 
 #include "system_video.h"
 
-#include "system_physical_memory.h"
+#include "system_heap.h"
+#include "utils.h"
 
 typedef struct _SYSTEM_VIDEO
 {
@@ -38,6 +39,7 @@ typedef struct _SYSTEM_VIDEO
 
 static SYSTEM_VIDEO SystemVideo;
 static UINT64 NumberOfApplications;
+static UINT64 ApplicationCapacity;
 static CONST APPLICATION_VIEW **Applications;
 static BOOLEAN IsInitialized = FALSE;
 
@@ -73,14 +75,14 @@ STATUS API SystemVideoInit(IN CONST VIDEO_ADAPTER *VideoAdapter)
     SystemVideo.FrameBufferSize = VideoAdapter->FrameBufferSize;
 
     FrameBuffer = (UINT32 *)SystemVideo.FrameBufferBase;
-    for (UINT64 i = 0; i < SystemVideo.PixelsPerScanLine * SystemVideo.HorizontalResolution; ++i)
+    for (UINT64 i = 0; i < SystemVideo.PixelsPerScanLine * SystemVideo.VerticalResolution; ++i)
     {
         FrameBuffer[i] = 0x0000FF00;
     }
 
     NumberOfApplications = 0;
+    ApplicationCapacity = 0;
     Applications = NULL_PTR;
-    SystemPhysicalMemoryAllocatePool((VOID **)&Applications, 10 * sizeof(*Applications) * 4096);
     IsInitialized = TRUE;
 
 Cleanup:
@@ -104,6 +106,9 @@ Cleanup:
 STATUS API SystemVideoRegisterApplicationView(IN CONST APPLICATION_VIEW *ApplicationView)
 {
     STATUS Status = E_OK;
+    CONST APPLICATION_VIEW **NewApplications = NULL_PTR;
+    VOID *OldApplications = NULL_PTR;
+    UINT64 NewCapacity = 0;
 
     if (FALSE == IsInitialized)
     {
@@ -117,7 +122,34 @@ STATUS API SystemVideoRegisterApplicationView(IN CONST APPLICATION_VIEW *Applica
         goto Cleanup;
     }
 
-    Applications[NumberOfApplications++] = ApplicationView;
+    /* The list of views grows by doubling, so there is no fixed number of views */
+    if (NumberOfApplications == ApplicationCapacity)
+    {
+        NewCapacity = ApplicationCapacity * 2;
+        if (0 == NewCapacity)
+        {
+            NewCapacity = 1;
+        }
+
+        Status = SystemHeapAllocate((VOID **)&NewApplications, NewCapacity * sizeof(*Applications));
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+
+        if (0 != NumberOfApplications)
+        {
+            MemoryCopy(Applications, NewApplications, NumberOfApplications * sizeof(*Applications));
+            OldApplications = (VOID *)Applications;
+            (VOID) SystemHeapFree(&OldApplications);
+        }
+
+        Applications = NewApplications;
+        ApplicationCapacity = NewCapacity;
+    }
+
+    Applications[NumberOfApplications] = ApplicationView;
+    NumberOfApplications = NumberOfApplications + 1;
 
 Cleanup:
     return Status;
@@ -152,13 +184,13 @@ static STATUS API SystemVideoDrawApplicationViewInfo(IN CONST APPLICATION_VIEW_I
     UINT64 DisplaysXy = 0;
     UINT64 ViewPixelBufferIndex = 0;
 
-    if (View->PositionY + View->Height > SystemVideo.HorizontalResolution)
+    if (View->PositionY + View->Height > SystemVideo.VerticalResolution)
     {
         Status = E_NOT_OK;
         goto Cleanup;
     }
 
-    if (View->PositionY + View->Width > SystemVideo.PixelsPerScanLine)
+    if (View->PositionX + View->Width > SystemVideo.HorizontalResolution)
     {
         Status = E_NOT_OK;
         goto Cleanup;

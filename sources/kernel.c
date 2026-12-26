@@ -22,6 +22,11 @@
 #include "system_physical_memory.h"
 #include "system_virtual_memory.h"
 #include "system_slab.h"
+#include "system_virtual_range.h"
+#include "system_heap.h"
+#include "system_kernel_stack.h"
+#include "system_device_memory.h"
+#include "system_dma_region.h"
 #include "utils.h"
 #include "console_controller.h"
 #include "system_fonts.h"
@@ -58,6 +63,89 @@ static PCIe_HEADER *PCIeDevices[32];
 static UINT64 RdtsPointer = 0;
 
 static SYSTEM_MEMORY_BOOTSTRAP_INFORMATION MemoryBootStrapInformation = { 0 };
+
+/* Physical address of the loader's handoff, kept for after the jump */
+static PHYSICAL_ADDRESS KernelArgumentsPhysicalAddress = 0;
+
+static VIDEO_ADAPTER KernelVideoAdapter = { 0 };
+
+static HII_CHARACTERS *KernelFont = NULL_PTR;
+
+static CONSOLE_CONTROLLER *KernelConsole = NULL_PTR;
+
+static VOID API ConsoleLogConsumer(CONST CHAR16 *Message, CONST UINT32 Color)
+{
+    (VOID) Color;
+    (VOID) KernelConsole->PrintText(KernelConsole, Message);
+}
+
+static STATUS API KernelDisplayInit(VOID)
+{
+    STATUS Status = E_OK;
+    CONST KERNEL_ARGUMENTS *KernelArguments = NULL_PTR;
+    CONST VIDEO_ADAPTER *LoaderVideoAdapter = NULL_PTR;
+    CONST HII_CHARACTERS *LoaderFont = NULL_PTR;
+    VIRTUAL_ADDRESS FrameBufferAddress = 0;
+
+    if (0 == KernelArgumentsPhysicalAddress)
+    {
+        LOG_ERROR(u"DisplayInit: the loader's handoff address was not kept");
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    /* The handoff, the video adapter and the font lie in loader memory, which the direct map covers */
+    KernelArguments = (CONST KERNEL_ARGUMENTS *)PhysicalToVirtual(KernelArgumentsPhysicalAddress);
+    LoaderVideoAdapter = (CONST VIDEO_ADAPTER *)PhysicalToVirtual((PHYSICAL_ADDRESS)KernelArguments->VideoAdapter);
+    LoaderFont = (CONST HII_CHARACTERS *)PhysicalToVirtual((PHYSICAL_ADDRESS)KernelArguments->CharatersBitmap);
+
+    MemoryCopy(LoaderVideoAdapter, &KernelVideoAdapter, sizeof(KernelVideoAdapter));
+    Status = SystemDeviceMemoryMap(&FrameBufferAddress, KernelVideoAdapter.FrameBufferBase, KernelVideoAdapter.FrameBufferSize, MemoryCacheWriteCombining);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"DisplayInit: mapping the framebuffer %x (%u bytes) failed with status %x", KernelVideoAdapter.FrameBufferBase, KernelVideoAdapter.FrameBufferSize, Status);
+        goto Cleanup;
+    }
+    KernelVideoAdapter.FrameBufferBase = FrameBufferAddress;
+
+    Status = SystemHeapAllocate((VOID **)&KernelFont, sizeof(*KernelFont));
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"DisplayInit: no memory for the font, status %x", Status);
+        goto Cleanup;
+    }
+
+    /* The glyph pointers are the loader's physical addresses; the kernel reads them through the direct map */
+    for (UINT64 LetterIndex = 0; LetterIndex < (sizeof(KernelFont->Letters) / sizeof(KernelFont->Letters[0])); LetterIndex ++)
+    {
+        KernelFont->Letters[LetterIndex].LetterWidth = LoaderFont->Letters[LetterIndex].LetterWidth;
+        KernelFont->Letters[LetterIndex].LetterHeight = LoaderFont->Letters[LetterIndex].LetterHeight;
+        KernelFont->Letters[LetterIndex].LetterBuffer = (UINT8 *)PhysicalToVirtual((PHYSICAL_ADDRESS)LoaderFont->Letters[LetterIndex].LetterBuffer);
+    }
+
+    (VOID) SystemFontsInit(KernelFont);
+
+    Status = SystemVideoInit(&KernelVideoAdapter);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"DisplayInit: video init failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = ConsoleControllerInit(0, 0, KernelVideoAdapter.Info.HorizontalResolution, KernelVideoAdapter.Info.VerticalResolution, &KernelConsole);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"DisplayInit: console init failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    (VOID) KernelConsole->Flush(KernelConsole);
+    LogRegisterConsumer(ConsoleLogConsumer);
+    LOG_INFO(u"Screen console ready: %u x %u, framebuffer at %x", (UINT64)KernelVideoAdapter.Info.HorizontalResolution, (UINT64)KernelVideoAdapter.Info.VerticalResolution, FrameBufferAddress);
+
+Cleanup:
+    return Status;
+}
 
 static VOID API UartLogConsumer(CONST CHAR16* Message, CONST UINT32 Color)
 {
@@ -143,8 +231,44 @@ STATUS API HigherHafKernelEntry(VOID)
         while(1);
     }
 
+    if (E_OK != SystemVirtualRangeInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemHeapInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemKernelStackInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemDeviceMemoryInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemDmaRegionInit())
+    {
+        while(1);
+    }
+
     SystemVirtualMemoryGetKernelSpace(&KernelMemorySpace);
 
+    if (E_OK != KernelDisplayInit())
+    {
+        LOG_ERROR(u"No screen console, logging goes to the serial port only");
+    }
+    LOG_INFO(u"");
+    LOG_INFO(u"Welcome to BontaOS");
+    LOG_INFO(u"Memory: frames, address spaces, slabs, virtual ranges and the heap are up");
+
+    VIRTUAL_ADDRESS PcieConfigurationAddress = 0;
+    VIRTUAL_ADDRESS LocalApicAddress = 0;
+    VIRTUAL_ADDRESS IoApicAddress = 0;
     UINT8 *Buffer = (UINT8 *)&SystemConfigurationTable;
 
     for (UINT64 i = 0; i < sizeof(SystemConfigurationTable); ++i)
@@ -155,35 +279,26 @@ STATUS API HigherHafKernelEntry(VOID)
     Acpi2FillSystemConfigurationTable(RdtsPointer, &SystemConfigurationTable);
     LOG_INFO(u"ECAM base address: %x", SystemConfigurationTable.MemoryMappedConfigurationBaseAddress);
     LOG_INFO(u"Mapping ECAM Space");
-    SystemVirtualMemoryMapPages
-    (
-        KernelMemorySpace,
-        KernelDirectMappingVirtualOffset + SystemConfigurationTable.MemoryMappedConfigurationBaseAddress,
-        SystemConfigurationTable.MemoryMappedConfigurationBaseAddress,
-        0x10000,
-        SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
-        MemoryCacheUncacheable
-    );
-    SystemVirtualMemoryMapPages
-    (
-        KernelMemorySpace,
-        KernelDirectMappingVirtualOffset + SystemConfigurationTable.LocalApicBaseAddress,
-        SystemConfigurationTable.LocalApicBaseAddress,
-        0x1,
-        SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
-        MemoryCacheUncacheable
-    );
-    SystemVirtualMemoryMapPages
-    (
-        KernelMemorySpace,
-        KernelDirectMappingVirtualOffset + SystemConfigurationTable.IoApicBaseAddress,
-        SystemConfigurationTable.IoApicBaseAddress,
-        0x1,
-        SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
-        MemoryCacheUncacheable
-    );
-    LOG_INFO(u"PCIe ECAM Space Mapped to %x", KernelDirectMappingVirtualOffset + SystemConfigurationTable.MemoryMappedConfigurationBaseAddress)
-    PcieControllerInit(KernelDirectMappingVirtualOffset + SystemConfigurationTable.MemoryMappedConfigurationBaseAddress);
+    if (E_OK != SystemDeviceMemoryMap(&PcieConfigurationAddress, SystemConfigurationTable.MemoryMappedConfigurationBaseAddress, 256ULL * 32ULL * 8ULL * SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))
+    {
+        LOG_ERROR(u"Mapping the PCIe configuration space failed");
+        while(1);
+    }
+
+    if (E_OK != SystemDeviceMemoryMap(&LocalApicAddress, SystemConfigurationTable.LocalApicBaseAddress, SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))
+    {
+        LOG_ERROR(u"Mapping the local APIC failed");
+        while(1);
+    }
+
+    if (E_OK != SystemDeviceMemoryMap(&IoApicAddress, SystemConfigurationTable.IoApicBaseAddress, SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))
+    {
+        LOG_ERROR(u"Mapping the IO APIC failed");
+        while(1);
+    }
+
+    LOG_INFO(u"PCIe ECAM Space Mapped to %x", PcieConfigurationAddress);
+    PcieControllerInit(PcieConfigurationAddress);
     PcieControllerGetDeviceList(PCIeDevices, &NumberOfPCIeDevices);
 
     LOG_INFO(u"Found %d PCIe Devices", NumberOfPCIeDevices);
@@ -196,8 +311,8 @@ STATUS API HigherHafKernelEntry(VOID)
     InterruptDescriptorTableSetISR(SYSTEM_CALL_INTERRUPT_VECTOR, (UINT64)SystemCallDispatcher, TYPE_ATTRIBUTES_SYSCALL);
     InterruptDescriptorTableSetISR(KEYBOARD_CONTROLLER_INTERRUPT_VECTOR, (UINT64)KeyboardControllerInterruptHandler, TYPE_ATTRIBUTES_INTERRUPT);
 
-    LocalApicInitialize(KernelDirectMappingVirtualOffset + SystemConfigurationTable.LocalApicBaseAddress);
-    IoApicInit(KernelDirectMappingVirtualOffset + SystemConfigurationTable.IoApicBaseAddress);
+    LocalApicInitialize(LocalApicAddress);
+    IoApicInit(IoApicAddress);
     IoApicRedirectInterrupt(KEYBOARD_CONTROLLER_INTERRUPT_SOURCE_VECTOR, KEYBOARD_CONTROLLER_INTERRUPT_VECTOR);
     PS2ControllerInit();
     KeyboardControllerInit();
@@ -241,6 +356,7 @@ STATUS API KernelEntry(KERNEL_ARGUMENTS *KernelArguments)
     LogRegisterConsumer(UartLogConsumer);
     LOG_INFO(u"\nWelcome To Bonta Operating Systems\n");
     RdtsPointer = KernelArguments->RootSystemDescriptorPointer;
+    KernelArgumentsPhysicalAddress = (PHYSICAL_ADDRESS)KernelArguments;
     MemoryBootStrapInformation.MemoryDescriptorRegions = (PHYSICAL_ADDRESS)KernelArguments->SystemMemory->MemoryDescriptors;
     MemoryBootStrapInformation.MemoryDescriptorRegionCount = KernelArguments->SystemMemory->NumberOfMemoryDescriptors;
     SystemMemoryBootstrapSetupHigherHalfKernel(&MemoryBootStrapInformation);

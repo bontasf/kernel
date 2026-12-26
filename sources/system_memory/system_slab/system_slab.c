@@ -24,7 +24,9 @@
 #include "system_slab.h"
 
 #include "utils.h"
+#include "system_memory_types.h"
 #include "system_physical_memory.h"
+#include "system_virtual_memory.h"
 #include "system_log.h"
 
 /***************************************************************************************************
@@ -33,13 +35,19 @@
 
 #define MODULE_TAG u"SYSTEM_SLAB"
 
-#define SYSTEM_SLAB_HEADER_SIZE                 (64ULL)
+#define SYSTEM_SLAB_RECORD_SIZE                 (64ULL)
 #define SYSTEM_SLAB_OBJECT_ALIGNMENT            (16ULL)
 #define SYSTEM_SLAB_LARGEST_OBJECT_SIZE         (2048ULL)
-#define SYSTEM_SLAB_LARGEST_SMALL_OBJECT_SIZE   (512ULL)
-#define SYSTEM_SLAB_SMALL_OBJECT_SLAB_ORDER     (0U)
-#define SYSTEM_SLAB_LARGE_OBJECT_SLAB_ORDER     (2U)
 #define SYSTEM_SLAB_BITMAP_WORDS                (4ULL)
+#define SYSTEM_SLAB_RECORDS_PER_TABLE_PAGE      (SYSTEM_MEMORY_PAGE_SIZE / SYSTEM_SLAB_RECORD_SIZE)
+
+/* A slot is the slab's page and one page that is never mapped */
+#define SYSTEM_SLAB_SLOT_PAGES                  (2ULL)
+#define SYSTEM_SLAB_SLOT_SIZE                   (SYSTEM_SLAB_SLOT_PAGES * SYSTEM_MEMORY_PAGE_SIZE)
+
+/* The kernel's slab region is root entry 320 of the address space */
+#define SYSTEM_SLAB_REGION_BASE                 (0xFFFFA00000000000ULL)
+#define SYSTEM_SLAB_REGION_SIZE                 (1ULL << 39)
 
 /***************************************************************************************************
  *  TYPES
@@ -58,30 +66,42 @@ typedef struct _SYSTEM_SLAB
     UINT64 FreeBitmap[SYSTEM_SLAB_BITMAP_WORDS];
 } SYSTEM_SLAB;
 
-COMPILE_ASSERT(sizeof(SYSTEM_SLAB) == SYSTEM_SLAB_HEADER_SIZE, SYSTEM_SLAB_HEADER_IS_64_BYTES);
+COMPILE_ASSERT(sizeof(SYSTEM_SLAB) == SYSTEM_SLAB_RECORD_SIZE, SYSTEM_SLAB_RECORD_IS_64_BYTES);
 
-/* The most objects a slab holds: the smallest object in a one-page slab */
-COMPILE_ASSERT(((4096ULL - SYSTEM_SLAB_HEADER_SIZE) / SYSTEM_SLAB_OBJECT_ALIGNMENT) <= (SYSTEM_SLAB_BITMAP_WORDS * 64ULL), SYSTEM_SLAB_BITMAP_HOLDS_EVERY_OBJECT);
+COMPILE_ASSERT((SYSTEM_MEMORY_PAGE_SIZE % SYSTEM_SLAB_RECORD_SIZE) == 0, SYSTEM_SLAB_TABLE_PAGE_HOLDS_WHOLE_RECORDS);
+
+COMPILE_ASSERT((SYSTEM_MEMORY_PAGE_SIZE / SYSTEM_SLAB_OBJECT_ALIGNMENT) <= (SYSTEM_SLAB_BITMAP_WORDS * 64ULL), SYSTEM_SLAB_BITMAP_HOLDS_EVERY_OBJECT);
+
+typedef struct _SYSTEM_SLAB_ARENA
+{
+    SYSTEM_SLAB *Records;
+    VIRTUAL_ADDRESS FirstSlotAddress;
+    VIRTUAL_ADDRESS EndAddress;
+    UINT64 SlotCapacity;
+    UINT64 SlotsEverUsed;
+    UINT64 TablePagesMapped;
+    SYSTEM_SLAB *ReleasedSlots;
+} SYSTEM_SLAB_ARENA;
 
 typedef struct _SYSTEM_SLAB_CACHE
 {
     CHAR16 Tag[SYSTEM_SLAB_TAG_LENGTH];
     UINT32 ObjectSize;
     UINT16 ObjectsPerSlab;
-    UINT8 SlabOrder;
-    UINT8 Reserved0;
+    UINT16 Reserved0;
     UINT64 LockReserved;
+    SYSTEM_SLAB_ARENA *Arena;
     SYSTEM_SLAB *Partial;
     SYSTEM_SLAB *Full;
     SYSTEM_SLAB *Empty;
     UINT64 InUse;
     UINT64 SlabCount;
+    UINT64 Reserved1;
 } SYSTEM_SLAB_CACHE;
 
 COMPILE_ASSERT((sizeof(SYSTEM_SLAB_CACHE) % SYSTEM_SLAB_OBJECT_ALIGNMENT) == 0, SYSTEM_SLAB_CACHE_RECORD_IS_ALIGNED);
 
-COMPILE_ASSERT(((4096ULL - SYSTEM_SLAB_HEADER_SIZE) / SYSTEM_SLAB_LARGEST_SMALL_OBJECT_SIZE) >= 2, SYSTEM_SLAB_SMALL_SLAB_HOLDS_TWO_OBJECTS);
-COMPILE_ASSERT((((4096ULL << SYSTEM_SLAB_LARGE_OBJECT_SLAB_ORDER) - SYSTEM_SLAB_HEADER_SIZE) / SYSTEM_SLAB_LARGEST_OBJECT_SIZE) >= 2, SYSTEM_SLAB_LARGE_SLAB_HOLDS_TWO_OBJECTS);
+COMPILE_ASSERT((SYSTEM_MEMORY_PAGE_SIZE / SYSTEM_SLAB_LARGEST_OBJECT_SIZE) >= 2, SYSTEM_SLAB_HOLDS_TWO_OBJECTS);
 
 typedef enum _SYSTEM_SLAB_SOURCE
 {
@@ -100,13 +120,21 @@ static SYSTEM_SLAB_CACHE SystemSlabCacheOfCaches =
     .ObjectSize = 0
 };
 
+static SYSTEM_SLAB_ARENA SystemSlabKernelArena;
+
+static SYSTEM_VIRTUAL_MEMORY_SPACE *SystemSlabKernelSpace = NULL_PTR;
+
 /***************************************************************************************************
  *  LOCAL FUNCTION DECLARATIONS
  **************************************************************************************************/
 
+static STATUS API SystemSlabCheckArena(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_SLAB_ARENA *Arena);
+
 static STATUS API SystemSlabCheckCache(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_SLAB_CACHE *Cache);
 
-static STATUS API SystemSlabGetSlabSize(IN CONST SYSTEM_SLAB_CACHE *Cache, OUT UINT64 *SlabSize);
+static STATUS API SystemSlabGetSlabAddress(IN CONST SYSTEM_SLAB_ARENA *Arena, IN CONST SYSTEM_SLAB *Slab, OUT VIRTUAL_ADDRESS *SlabAddress);
+
+static STATUS API SystemSlabFindSlab(IN CONST SYSTEM_SLAB_ARENA *Arena, IN VIRTUAL_ADDRESS Address, OUT SYSTEM_SLAB **Slab);
 
 static STATUS API SystemSlabGrow(IN SYSTEM_SLAB_CACHE *Cache, OUT SYSTEM_SLAB **Slab);
 
@@ -137,7 +165,7 @@ static STATUS API SystemSlabFreeObject(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID 
 STATUS API SystemSlabInit(VOID)
 {
     STATUS Status = E_OK;
-    UINT64 SlabSize = 0;
+    UINT64 TableBytes = 0;
 
     if (0 != SystemSlabCacheOfCaches.ObjectSize)
     {
@@ -146,12 +174,56 @@ STATUS API SystemSlabInit(VOID)
         goto Cleanup;
     }
 
+    Status = SystemVirtualMemoryGetKernelSpace(&SystemSlabKernelSpace);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Init: getting the kernel space failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    MemorySet(&SystemSlabKernelArena, 0, sizeof(SystemSlabKernelArena));
+    SystemSlabKernelArena.SlotCapacity = (SYSTEM_SLAB_REGION_SIZE - (2ULL * SYSTEM_MEMORY_PAGE_SIZE)) / (SYSTEM_SLAB_SLOT_SIZE + SYSTEM_SLAB_RECORD_SIZE);
+    TableBytes = (((SystemSlabKernelArena.SlotCapacity * SYSTEM_SLAB_RECORD_SIZE) + SYSTEM_MEMORY_PAGE_SIZE - 1) / SYSTEM_MEMORY_PAGE_SIZE) * SYSTEM_MEMORY_PAGE_SIZE;
+    SystemSlabKernelArena.Records = (SYSTEM_SLAB *)SYSTEM_SLAB_REGION_BASE;
+    SystemSlabKernelArena.FirstSlotAddress = SYSTEM_SLAB_REGION_BASE + TableBytes + SYSTEM_MEMORY_PAGE_SIZE;
+    SystemSlabKernelArena.EndAddress = SYSTEM_SLAB_REGION_BASE + SYSTEM_SLAB_REGION_SIZE;
+
     MemorySet(&SystemSlabCacheOfCaches, 0, sizeof(SystemSlabCacheOfCaches));
     MemoryCopy(u"SLAB", SystemSlabCacheOfCaches.Tag, SYSTEM_SLAB_TAG_LENGTH * sizeof(*SystemSlabCacheOfCaches.Tag));
-    SystemSlabCacheOfCaches.SlabOrder = SYSTEM_SLAB_SMALL_OBJECT_SLAB_ORDER;
+    SystemSlabCacheOfCaches.Arena = &SystemSlabKernelArena;
+    SystemSlabCacheOfCaches.ObjectsPerSlab = SYSTEM_MEMORY_PAGE_SIZE / sizeof(SYSTEM_SLAB_CACHE);
     SystemSlabCacheOfCaches.ObjectSize = sizeof(SYSTEM_SLAB_CACHE);
-    SlabSize = SYSTEM_MEMORY_PAGE_SIZE << SystemSlabCacheOfCaches.SlabOrder;
-    SystemSlabCacheOfCaches.ObjectsPerSlab = (SlabSize - sizeof(SYSTEM_SLAB)) / SystemSlabCacheOfCaches.ObjectSize;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemSlabGetKernelArena(OUT SYSTEM_SLAB_ARENA **Arena)
+{
+    STATUS Status = E_OK;
+
+    if (0 == SystemSlabCacheOfCaches.ObjectSize)
+    {
+        LOG_ERROR(u"GetKernelArena: not initialized");
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Arena)
+    {
+        LOG_ERROR(u"GetKernelArena: arena output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Arena)
+    {
+        LOG_ERROR(u"GetKernelArena: arena output is not NULL on entry: %x", (UINT64)*Arena);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    *Arena = &SystemSlabKernelArena;
 
 Cleanup:
     return Status;
@@ -160,15 +232,15 @@ Cleanup:
 STATUS API SystemSlabCacheCreate
 (
     OUT SYSTEM_SLAB_CACHE **Cache,
+    IN SYSTEM_SLAB_ARENA *Arena,
     IN CONST CHAR16 *Tag,
     IN UINT32 ObjectSize
 )
 {
     STATUS Status = E_OK;
+    UINT64 RoundedSize = 0;
     VOID *NewRecord = NULL_PTR;
     SYSTEM_SLAB_CACHE *NewCache = NULL_PTR;
-    UINT64 RoundedSize = 0;
-    UINT8 SlabOrder = SYSTEM_SLAB_SMALL_OBJECT_SLAB_ORDER;
 
     if (0 == SystemSlabCacheOfCaches.ObjectSize)
     {
@@ -188,6 +260,12 @@ STATUS API SystemSlabCacheCreate
     {
         LOG_ERROR(u"CacheCreate: cache output is not NULL on entry: %x", (UINT64)*Cache);
         Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabCheckArena(u"CacheCreate", Arena);
+    if (E_OK != Status)
+    {
         goto Cleanup;
     }
 
@@ -215,12 +293,7 @@ STATUS API SystemSlabCacheCreate
         goto Cleanup;
     }
 
-    RoundedSize = (ObjectSize + 0xFULL) & (~0xFULL);
-    if (RoundedSize > SYSTEM_SLAB_LARGEST_SMALL_OBJECT_SIZE)
-    {
-        SlabOrder = SYSTEM_SLAB_LARGE_OBJECT_SLAB_ORDER;
-    }
-
+    RoundedSize = (ObjectSize + 0xFULL) & ~0xFULL;
     Status = SystemSlabAllocateObject(&SystemSlabCacheOfCaches, &NewRecord);
     if (E_OK != Status)
     {
@@ -229,13 +302,10 @@ STATUS API SystemSlabCacheCreate
 
     NewCache = (SYSTEM_SLAB_CACHE *)NewRecord;
     MemoryCopy(Tag, NewCache->Tag, SYSTEM_SLAB_TAG_LENGTH * sizeof(*NewCache->Tag));
-    NewCache->ObjectSize = RoundedSize;
-    NewCache->SlabOrder = SlabOrder;
-    NewCache->ObjectsPerSlab = ((SYSTEM_MEMORY_PAGE_SIZE << SlabOrder) - sizeof(SYSTEM_SLAB)) / RoundedSize;
+    NewCache->Arena = Arena;
+    NewCache->ObjectsPerSlab = SYSTEM_MEMORY_PAGE_SIZE / RoundedSize;
     NewCache->InUse = 0;
-    NewCache->Full = NULL_PTR;
-    NewCache->Partial = NULL_PTR;
-    NewCache->Empty = NULL_PTR;
+    NewCache->ObjectSize = RoundedSize;
 
     *Cache = NewCache;
 
@@ -289,7 +359,10 @@ STATUS API SystemSlabCacheDestroy(IN OUT SYSTEM_SLAB_CACHE **Cache)
         Status = SystemSlabShrink(*Cache, &Slab);
         if (E_OK != Status)
         {
-            (VOID) SystemSlabListInsert(&(*Cache)->Partial, Slab);
+            if (NULL_PTR != Slab)
+            {
+                (VOID) SystemSlabListInsert(&(*Cache)->Partial, Slab);
+            }
             goto Cleanup;
         }
 
@@ -308,7 +381,10 @@ STATUS API SystemSlabCacheDestroy(IN OUT SYSTEM_SLAB_CACHE **Cache)
         Status = SystemSlabShrink(*Cache, &Slab);
         if (E_OK != Status)
         {
-            (VOID) SystemSlabListInsert(&(*Cache)->Empty, Slab);
+            if (NULL_PTR != Slab)
+            {
+                (VOID) SystemSlabListInsert(&(*Cache)->Empty, Slab);
+            }
             goto Cleanup;
         }
 
@@ -328,7 +404,14 @@ STATUS API SystemSlabCacheDestroy(IN OUT SYSTEM_SLAB_CACHE **Cache)
     Status = SystemSlabFreeObject(&SystemSlabCacheOfCaches, &Record);
     if (E_OK != Status)
     {
-        (*Cache)->ObjectSize = OldSize;
+        if (NULL_PTR != Record)
+        {
+            (*Cache)->ObjectSize = OldSize;
+        }
+        else
+        {
+            *Cache = NULL_PTR;
+        }
         goto Cleanup;
     }
 
@@ -423,9 +506,107 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemSlabFindCache(IN SYSTEM_SLAB_ARENA *Arena, IN CONST VOID *Object, OUT SYSTEM_SLAB_CACHE **Cache)
+{
+    STATUS Status = E_OK;
+    SYSTEM_SLAB *Slab = NULL_PTR;
+
+    Status = SystemSlabCheckArena(u"FindCache", Arena);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Object)
+    {
+        LOG_ERROR(u"FindCache: object is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Cache)
+    {
+        LOG_ERROR(u"FindCache: cache output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Cache)
+    {
+        LOG_ERROR(u"FindCache: cache output is not NULL on entry: %x", (UINT64)*Cache);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabFindSlab(Arena, (VIRTUAL_ADDRESS)Object, &Slab);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (Slab->Cache != &SystemSlabCacheOfCaches)
+    {
+        Status = SystemSlabCheckCache(u"FindCache", Slab->Cache);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"FindCache: the slab of %x names cache %x, which is not live", (UINT64)Object, (UINT64)Slab->Cache);
+            Status = E_NOT_OK;
+            goto Cleanup;
+        }
+    }
+
+    if (Slab->Cache->Arena != Arena)
+    {
+        LOG_ERROR(u"FindCache: the slab of %x names cache %x, which lives in another arena", (UINT64)Object, (UINT64)Slab->Cache);
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    *Cache = Slab->Cache;
+
+Cleanup:
+    return Status;
+}
+
 /***************************************************************************************************
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
+
+static STATUS API SystemSlabCheckArena(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_SLAB_ARENA *Arena)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CheckArena: function name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == SystemSlabCacheOfCaches.ObjectSize)
+    {
+        LOG_ERROR(u"%s: not initialized", FunctionName);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Arena)
+    {
+        LOG_ERROR(u"%s: arena is NULL", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (Arena != &SystemSlabKernelArena)
+    {
+        LOG_ERROR(u"%s: %x is not a slab arena", FunctionName, (UINT64)Arena);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
 
 static STATUS API SystemSlabCheckCache(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_SLAB_CACHE *Cache)
 {
@@ -472,39 +653,132 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemSlabGetSlabSize(IN CONST SYSTEM_SLAB_CACHE *Cache, OUT UINT64 *SlabSize)
+static STATUS API SystemSlabGetSlabAddress(IN CONST SYSTEM_SLAB_ARENA *Arena, IN CONST SYSTEM_SLAB *Slab, OUT VIRTUAL_ADDRESS *SlabAddress)
 {
     STATUS Status = E_OK;
+    UINT64 Offset = 0;
+    UINT64 Index = 0;
 
-    if (NULL_PTR == Cache)
+    if (NULL_PTR == Arena)
     {
-        LOG_ERROR(u"GetSlabSize: cache is NULL");
+        LOG_ERROR(u"GetSlabAddress: arena is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    if ((SYSTEM_SLAB_SMALL_OBJECT_SLAB_ORDER != Cache->SlabOrder) && (SYSTEM_SLAB_LARGE_OBJECT_SLAB_ORDER != Cache->SlabOrder))
+    if (NULL_PTR == Slab)
     {
-        LOG_ERROR(u"GetSlabSize: cache %x has slab order %u", (UINT64)Cache, (UINT64)Cache->SlabOrder);
+        LOG_ERROR(u"GetSlabAddress: slab is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    if (NULL_PTR == SlabSize)
+    if (NULL_PTR == SlabAddress)
     {
-        LOG_ERROR(u"GetSlabSize: slab size output is NULL");
+        LOG_ERROR(u"GetSlabAddress: slab address output is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    if (0 != *SlabSize)
+    if (0 != *SlabAddress)
     {
-        LOG_ERROR(u"GetSlabSize: slab size output is not 0 on entry: %u", *SlabSize);
+        LOG_ERROR(u"GetSlabAddress: slab address output is not 0 on entry: %x", *SlabAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    *SlabSize = (SYSTEM_MEMORY_PAGE_SIZE << Cache->SlabOrder);
+    if ((UINT64)Slab < (UINT64)Arena->Records)
+    {
+        LOG_ERROR(u"GetSlabAddress: %x lies before the record table %x", (UINT64)Slab, (UINT64)Arena->Records);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Offset = (UINT64)Slab - (UINT64)Arena->Records;
+    Index = Offset / sizeof(*Arena->Records);
+
+    if ((0 != (Offset % sizeof(*Arena->Records))) || (Index >= Arena->SlotsEverUsed))
+    {
+        LOG_ERROR(u"GetSlabAddress: %x is not the record of a used slot", (UINT64)Slab);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    *SlabAddress = Arena->FirstSlotAddress + (Index * SYSTEM_SLAB_SLOT_SIZE);
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemSlabFindSlab(IN CONST SYSTEM_SLAB_ARENA *Arena, IN VIRTUAL_ADDRESS Address, OUT SYSTEM_SLAB **Slab)
+{
+    STATUS Status = E_OK;
+    UINT64 Index = 0;
+
+    if (NULL_PTR == Arena)
+    {
+        LOG_ERROR(u"FindSlab: arena is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Slab)
+    {
+        LOG_ERROR(u"FindSlab: slab output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Slab)
+    {
+        LOG_ERROR(u"FindSlab: slab output is not NULL on entry: %x", (UINT64)*Slab);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((Address < (VIRTUAL_ADDRESS)Arena->Records) || (Address >= Arena->EndAddress))
+    {
+        Status = E_NOT_FOUND;
+        goto Cleanup;
+    }
+
+    if (Address < (Arena->FirstSlotAddress - SYSTEM_MEMORY_PAGE_SIZE))
+    {
+        LOG_ERROR(u"FindSlab: %x lies in the record table, not in a slab", Address);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (Address < Arena->FirstSlotAddress)
+    {
+        LOG_ERROR(u"FindSlab: %x lies in the unmapped page between the record table and the first slot", Address);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Index = (Address - Arena->FirstSlotAddress) / SYSTEM_SLAB_SLOT_SIZE;
+    if (Index >= Arena->SlotsEverUsed)
+    {
+        LOG_ERROR(u"FindSlab: %x lies in slot %u, which never held a slab", Address, Index);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (((Address - Arena->FirstSlotAddress) % SYSTEM_SLAB_SLOT_SIZE) >= SYSTEM_MEMORY_PAGE_SIZE)
+    {
+        LOG_ERROR(u"FindSlab: %x lies in the unmapped part of slot %u", Address, Index);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Arena->Records[Index].Cache)
+    {
+        LOG_ERROR(u"FindSlab: %x lies in slot %u, which holds no slab now", Address, Index);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    *Slab = &Arena->Records[Index];
 
 Cleanup:
     return Status;
@@ -513,9 +787,14 @@ Cleanup:
 static STATUS API SystemSlabGrow(IN SYSTEM_SLAB_CACHE *Cache, OUT SYSTEM_SLAB **Slab)
 {
     STATUS Status = E_OK;
-    PHYSICAL_ADDRESS FramePhysicalAddress = 0;
+    SYSTEM_SLAB_ARENA *Arena = NULL_PTR;
     SYSTEM_SLAB *NewSlab = NULL_PTR;
-    UINT16 RemainingObjectPerSlab = 0;
+    UINT64 SlotIndex = 0;
+    BOOLEAN IsReleasedSlot = FALSE;
+    PHYSICAL_ADDRESS TableFrame = 0;
+    VIRTUAL_ADDRESS SlabAddress = 0;
+    PHYSICAL_ADDRESS SlabFrame = 0;
+    UINT64 RemainingObjectPerSlab = 0;
 
     if (NULL_PTR == Cache)
     {
@@ -527,6 +806,13 @@ static STATUS API SystemSlabGrow(IN SYSTEM_SLAB_CACHE *Cache, OUT SYSTEM_SLAB **
     if (0 == Cache->ObjectSize)
     {
         LOG_ERROR(u"Grow: cache %x is not created", (UINT64)Cache);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Cache->Arena)
+    {
+        LOG_ERROR(u"Grow: cache %x has no arena", (UINT64)Cache);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -545,14 +831,100 @@ static STATUS API SystemSlabGrow(IN SYSTEM_SLAB_CACHE *Cache, OUT SYSTEM_SLAB **
         goto Cleanup;
     }
 
-    Status = SystemPhysicalMemoryAllocatePages(&FramePhysicalAddress, (1 << Cache->SlabOrder));
+    Arena = Cache->Arena;
+    if (NULL_PTR != Arena->ReleasedSlots)
+    {
+        NewSlab = Arena->ReleasedSlots;
+        if (NULL_PTR != NewSlab->Cache)
+        {
+            LOG_ERROR(u"Grow: released slot %x still names cache %x", (UINT64)NewSlab, (UINT64)NewSlab->Cache);
+            Status = E_NOT_OK;
+            goto Cleanup;
+        }
+
+        SlotIndex = ((UINT64)NewSlab - (UINT64)Arena->Records) / SYSTEM_SLAB_RECORD_SIZE;
+        IsReleasedSlot = TRUE;
+    }
+    else
+    {
+        if (Arena->SlotsEverUsed >= Arena->SlotCapacity)
+        {
+            LOG_ERROR(u"Grow: all %u slots of the arena hold a slab", Arena->SlotCapacity);
+            Status = E_OUT_OF_MEMORY;
+            goto Cleanup;
+        }
+
+        SlotIndex = Arena->SlotsEverUsed;
+        if ((SlotIndex / SYSTEM_SLAB_RECORDS_PER_TABLE_PAGE) >= Arena->TablePagesMapped)
+        {
+            Status = SystemPhysicalMemoryAllocatePages(&TableFrame, 1);
+            if (E_OK != Status)
+            {
+                goto Cleanup;
+            }
+
+            Status = SystemVirtualMemoryMapPages
+            (
+                SystemSlabKernelSpace,
+                (UINT64)Arena->Records + (Arena->TablePagesMapped * SYSTEM_MEMORY_PAGE_SIZE),
+                TableFrame,
+                1,
+                SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE,
+                MemoryCacheWriteBack
+            );
+            if (E_OK != Status)
+            {
+                LOG_ERROR(u"Grow: mapping a record table page for slot %u failed with status %x", SlotIndex, Status);
+                (VOID) SystemPhysicalMemoryFreePages(&TableFrame);
+                if (E_OUT_OF_MEMORY != Status)
+                {
+                    Status = E_NOT_OK;
+                }
+                goto Cleanup;
+            }
+
+            Arena->TablePagesMapped = Arena->TablePagesMapped + 1;
+        }
+
+        NewSlab = &Arena->Records[SlotIndex];
+    }
+
+    SlabAddress = Arena->FirstSlotAddress + (SlotIndex * SYSTEM_SLAB_SLOT_SIZE);
+    Status = SystemPhysicalMemoryAllocatePages(&SlabFrame, 1);
     if (E_OK != Status)
     {
         goto Cleanup;
     }
 
-    NewSlab = (SYSTEM_SLAB *)PhysicalToVirtual(FramePhysicalAddress);
-    NewSlab->Cache = Cache;
+    Status = SystemVirtualMemoryMapPages
+    (
+        SystemSlabKernelSpace,
+        SlabAddress,
+        SlabFrame,
+        1,
+        SYSTEM_VIRTUAL_MEMORY_FLAG_READ_WRITE,
+        MemoryCacheWriteBack
+    );
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Grow: mapping the slab page at %x failed with status %x", SlabAddress, Status);
+        (VOID) SystemPhysicalMemoryFreePages(&SlabFrame);
+        if (E_OUT_OF_MEMORY != Status)
+        {
+            Status = E_NOT_OK;
+        }
+        goto Cleanup;
+    }
+
+    if (TRUE == IsReleasedSlot)
+    {
+        Arena->ReleasedSlots = NewSlab->Next;
+    }
+    else
+    {
+        Arena->SlotsEverUsed = Arena->SlotsEverUsed + 1;
+    }
+
     NewSlab->Next = NULL_PTR;
     NewSlab->Previous = NULL_PTR;
     NewSlab->FreeCount = Cache->ObjectsPerSlab;
@@ -570,8 +942,9 @@ static STATUS API SystemSlabGrow(IN SYSTEM_SLAB_CACHE *Cache, OUT SYSTEM_SLAB **
             RemainingObjectPerSlab = RemainingObjectPerSlab - 64;
         }
     }
-
+    NewSlab->Cache = Cache;
     Cache->SlabCount = Cache->SlabCount + 1;
+
     *Slab = NewSlab;
 
 Cleanup:
@@ -581,8 +954,13 @@ Cleanup:
 static STATUS API SystemSlabShrink(IN SYSTEM_SLAB_CACHE *Cache, IN OUT SYSTEM_SLAB **Slab)
 {
     STATUS Status = E_OK;
-    PHYSICAL_ADDRESS FramePhysicalAddress = 0;
+    SYSTEM_SLAB_ARENA *Arena = NULL_PTR;
+    VIRTUAL_ADDRESS SlabAddress = 0;
+    STATUS FrameStatus = E_OK;
+    PHYSICAL_ADDRESS SlabFrame = 0;
     UINT64 PageCount = 0;
+    BOOLEAN IsPageGone = FALSE;
+    BOOLEAN IsFrameGivenBack = FALSE;
 
     if (NULL_PTR == Cache)
     {
@@ -598,6 +976,13 @@ static STATUS API SystemSlabShrink(IN SYSTEM_SLAB_CACHE *Cache, IN OUT SYSTEM_SL
         goto Cleanup;
     }
 
+    if (NULL_PTR == Cache->Arena)
+    {
+        LOG_ERROR(u"Shrink: cache %x has no arena", (UINT64)Cache);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     if (NULL_PTR == Slab)
     {
         LOG_ERROR(u"Shrink: slab pointer is NULL");
@@ -609,6 +994,13 @@ static STATUS API SystemSlabShrink(IN SYSTEM_SLAB_CACHE *Cache, IN OUT SYSTEM_SL
     {
         LOG_ERROR(u"Shrink: slab is NULL");
         Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Arena = Cache->Arena;
+    Status = SystemSlabGetSlabAddress(Arena, *Slab, &SlabAddress);
+    if (E_OK != Status)
+    {
         goto Cleanup;
     }
 
@@ -633,28 +1025,62 @@ static STATUS API SystemSlabShrink(IN SYSTEM_SLAB_CACHE *Cache, IN OUT SYSTEM_SL
         goto Cleanup;
     }
 
-    FramePhysicalAddress = VirtualToPhysical((VIRTUAL_ADDRESS)(*Slab));
-    Status = SystemPhysicalMemoryGetBlockPageCount(FramePhysicalAddress, &PageCount);
-    if (E_OK != Status)
+    FrameStatus = SystemVirtualMemoryQuery(SystemSlabKernelSpace, SlabAddress, &SlabFrame, NULL_PTR, NULL_PTR);
+    if (E_OK == FrameStatus)
     {
-        goto Cleanup;
-    }
+        FrameStatus = SystemPhysicalMemoryGetBlockPageCount(SlabFrame, &PageCount);
+        if ((E_OK != FrameStatus) || (1 != PageCount))
+        {
+            LOG_ERROR(u"Shrink: frame %x of slab %x is not one allocated frame, status %x, pages %u", SlabFrame, (UINT64)*Slab, FrameStatus, PageCount);
+        }
 
-    if (PageCount != (1ULL << Cache->SlabOrder))
+        Status = SystemVirtualMemoryUnmapPages(SystemSlabKernelSpace, SlabAddress, 1);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Shrink: unmapping %x failed with status %x, the slab stays", SlabAddress, Status);
+            Status = E_NOT_OK;
+            goto Cleanup;
+        }
+
+        IsPageGone = TRUE;
+        if (1 == PageCount)
+        {
+            FrameStatus = SystemPhysicalMemoryFreePages(&SlabFrame);
+            if (E_OK == FrameStatus)
+            {
+                IsFrameGivenBack = TRUE;
+            }
+            else
+            {
+                LOG_ERROR(u"Shrink: freeing frame %x of slab %x failed with status %x", SlabFrame, (UINT64)*Slab, FrameStatus);
+            }
+        }
+    }
+    else if (E_NOT_FOUND == FrameStatus)
     {
-        LOG_ERROR(u"Shrink: slab %x is a block of %u pages, not %u", (UINT64)*Slab, PageCount, 1ULL << Cache->SlabOrder);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
+        LOG_ERROR(u"Shrink: no page is mapped at %x for slab %x", SlabAddress, (UINT64)*Slab);
+        IsPageGone = TRUE;
+    }
+    else
+    {
+        LOG_ERROR(u"Shrink: reading the page at %x of slab %x failed with status %x, its slot is not used again", SlabAddress, (UINT64)*Slab, FrameStatus);
     }
 
     (*Slab)->Cache = NULL_PTR;
-    Status = SystemPhysicalMemoryFreePages(&FramePhysicalAddress);
-    if (E_OK != Status)
+    (*Slab)->Previous = NULL_PTR;
+
+    if (TRUE == IsPageGone)
     {
-        LOG_ERROR(u"Shrink: freeing slab %x failed with status %x", (UINT64)*Slab, Status);
-        (*Slab)->Cache = Cache;
-        goto Cleanup;
+        (*Slab)->Next = Arena->ReleasedSlots;
+        Arena->ReleasedSlots = *Slab;
     }
+
+    if (FALSE == IsFrameGivenBack)
+    {
+        LOG_ERROR(u"Shrink: slab %x is given up without giving a frame back", (UINT64)*Slab);
+        Status = E_NOT_OK;
+    }
+
     Cache->SlabCount = Cache->SlabCount - 1;
     *Slab = NULL_PTR;
 
@@ -769,6 +1195,7 @@ static STATUS API SystemSlabTakeObject(IN SYSTEM_SLAB_CACHE *Cache, IN SYSTEM_SL
     UINT8 FoundBitIndex = 0;
     UINT32 FoundIndex = 0;
     UINT64 ObjectAddress = 0;
+    VIRTUAL_ADDRESS SlabAddress = 0;
 
     if (NULL_PTR == Cache)
     {
@@ -819,7 +1246,7 @@ static STATUS API SystemSlabTakeObject(IN SYSTEM_SLAB_CACHE *Cache, IN SYSTEM_SL
         goto Cleanup;
     }
 
-    for (UINT8 FreeBitmapIndex = 0; ((FreeBitmapIndex < SYSTEM_SLAB_BITMAP_WORDS) && (FALSE == FoundFreeSlot)); FreeBitmapIndex ++)
+    for (UINT8 FreeBitmapIndex = 0; (FreeBitmapIndex < SYSTEM_SLAB_BITMAP_WORDS) && (FALSE == FoundFreeSlot); FreeBitmapIndex ++)
     {
         if (0 != Slab->FreeBitmap[FreeBitmapIndex])
         {
@@ -844,12 +1271,19 @@ static STATUS API SystemSlabTakeObject(IN SYSTEM_SLAB_CACHE *Cache, IN SYSTEM_SL
         goto Cleanup;
     }
 
-    Slab->FreeBitmap[FoundBitmapIndex] = (Slab->FreeBitmap[FoundBitmapIndex] & (~(1ULL << FoundBitIndex)));
+    Status = SystemSlabGetSlabAddress(Cache->Arena, Slab, &SlabAddress);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    ObjectAddress = SlabAddress + (FoundIndex * Cache->ObjectSize);
+    Slab->FreeBitmap[FoundBitmapIndex] = Slab->FreeBitmap[FoundBitmapIndex] & ~(1ULL << FoundBitIndex);
     Slab->FreeCount = Slab->FreeCount - 1;
 
-    ObjectAddress = (UINT64)Slab + sizeof(SYSTEM_SLAB) + (FoundIndex * Cache->ObjectSize);
     MemorySet((VOID *)ObjectAddress, 0, Cache->ObjectSize);
     *Object = (VOID *)ObjectAddress;
+
 Cleanup:
     return Status;
 }
@@ -863,9 +1297,7 @@ static STATUS API SystemSlabFindObject
 )
 {
     STATUS Status = E_OK;
-    UINT64 SlabSize = 0;
-    UINT64 SlabAddress = 0;
-    UINT64 PageCount = 0;
+    VIRTUAL_ADDRESS SlabAddress = 0;
     SYSTEM_SLAB *FoundSlab = NULL_PTR;
     UINT64 ObjectOffset = 0;
     UINT64 ObjectIndex = 0;
@@ -919,29 +1351,14 @@ static STATUS API SystemSlabFindObject
         goto Cleanup;
     }
 
-    Status = SystemSlabGetSlabSize(Cache, &SlabSize);
+    Status = SystemSlabFindSlab(Cache->Arena, (VIRTUAL_ADDRESS)Object, &FoundSlab);
     if (E_OK != Status)
     {
-        goto Cleanup;
-    }
-
-    SlabAddress = ((UINT64)Object) - (((UINT64)Object) % SlabSize);
-    Status = SystemPhysicalMemoryGetBlockPageCount(VirtualToPhysical(SlabAddress), &PageCount);
-    if (E_OK != Status)
-    {
-        LOG_ERROR(u"FindObject: %x is not in a slab of cache %x, block lookup status %x", (UINT64)Object, (UINT64)Cache, Status);
+        LOG_ERROR(u"FindObject: %x is not in a slab of cache %x, slab lookup status %x", (UINT64)Object, (UINT64)Cache, Status);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    if ((1ULL << Cache->SlabOrder) != PageCount)
-    {
-        LOG_ERROR(u"FindObject: %x is in a block of %u pages, a slab of cache %x has %u", (UINT64)Object, PageCount, (UINT64)Cache, 1ULL << Cache->SlabOrder);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    FoundSlab = (SYSTEM_SLAB *)SlabAddress;
     if (FoundSlab->Cache != Cache)
     {
         LOG_ERROR(u"FindObject: %x belongs to cache %x, not %x", (UINT64)Object, (UINT64)FoundSlab->Cache, (UINT64)Cache);
@@ -949,14 +1366,13 @@ static STATUS API SystemSlabFindObject
         goto Cleanup;
     }
 
-    if ((UINT64)Object < SlabAddress + sizeof(SYSTEM_SLAB))
+    Status = SystemSlabGetSlabAddress(Cache->Arena, FoundSlab, &SlabAddress);
+    if (E_OK != Status)
     {
-        LOG_ERROR(u"FindObject: %x points into the header of slab %x", (UINT64)Object, SlabAddress);
-        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
-    ObjectOffset = (UINT64)Object - SlabAddress - sizeof(SYSTEM_SLAB);
+    ObjectOffset = (UINT64)Object - SlabAddress;
     if ((0 != (ObjectOffset % Cache->ObjectSize)) || ((ObjectOffset / Cache->ObjectSize) >= Cache->ObjectsPerSlab))
     {
         LOG_ERROR(u"FindObject: %x is not the start of an object of cache %x", (UINT64)Object, (UINT64)Cache);
@@ -1130,7 +1546,7 @@ static STATUS API SystemSlabFreeObject(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID 
     }
 
     WasFull = (0 == Slab->FreeCount);
-    Slab->FreeBitmap[Index / 64] |= (1ULL << (Index % 64));
+    Slab->FreeBitmap[Index / 64] |= 1ULL << (Index % 64);
     Slab->FreeCount = Slab->FreeCount + 1;
     Cache->InUse = Cache->InUse - 1;
     *Object = NULL_PTR;
@@ -1170,7 +1586,10 @@ static STATUS API SystemSlabFreeObject(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID 
             Status = SystemSlabShrink(Cache, &Slab);
             if (E_OK != Status)
             {
-                (VOID) SystemSlabListInsert(&Cache->Partial, Slab);
+                if (NULL_PTR != Slab)
+                {
+                    (VOID) SystemSlabListInsert(&Cache->Partial, Slab);
+                }
                 goto Cleanup;
             }
         }

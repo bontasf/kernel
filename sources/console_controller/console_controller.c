@@ -19,7 +19,7 @@
 
 #include "console_controller.h"
 
-#include "system_physical_memory.h"
+#include "system_heap.h"
 #include "system_fonts.h"
 
 #define DEFAULT_CONSOLE_BACKGROUND_COLOR 0x00000000
@@ -65,7 +65,7 @@ STATUS API ConsoleControllerInit(
         goto Cleanup;
     }
 
-    SystemPhysicalMemoryAllocatePool((VOID **)&ConsoleControllerOutput, sizeof(*ConsoleControllerOutput));
+    (VOID) SystemHeapAllocate((VOID **)&ConsoleControllerOutput, sizeof(*ConsoleControllerOutput));
     if (NULL_PTR == ConsoleControllerOutput)
     {
         Status = E_NOT_OK;
@@ -73,7 +73,7 @@ STATUS API ConsoleControllerInit(
     }
 
     ConsoleControllerOutput->Internal = NULL_PTR;
-    SystemPhysicalMemoryAllocatePool((VOID **)&ConsoleControllerOutput->Internal, sizeof(*ConsoleControllerOutput->Internal));
+    (VOID) SystemHeapAllocate((VOID **)&ConsoleControllerOutput->Internal, sizeof(*ConsoleControllerOutput->Internal));
     if (NULL_PTR == ConsoleControllerOutput->Internal)
     {
         Status = E_NOT_OK;
@@ -98,7 +98,19 @@ STATUS API ConsoleControllerInit(
     ConsoleControllerOutput->PrintText = ConsoleControllerPrintText;
 
 Cleanup:
-    *ConsoleController = ConsoleControllerOutput;
+    if ((E_OK != Status) && (NULL_PTR != ConsoleControllerOutput))
+    {
+        if (NULL_PTR != ConsoleControllerOutput->Internal)
+        {
+            (VOID) SystemHeapFree((VOID **)&ConsoleControllerOutput->Internal);
+        }
+        (VOID) SystemHeapFree((VOID **)&ConsoleControllerOutput);
+    }
+
+    if (NULL_PTR != ConsoleController)
+    {
+        *ConsoleController = ConsoleControllerOutput;
+    }
     return Status;
 }
 
@@ -218,6 +230,21 @@ STATUS API ConsoleControllerPrintText(
 
     for (UINT64 i = 0; u'\0' != Text[i]; ++i)
     {
+        /* At the right edge the text goes on at the start of the next line */
+        if ((u'\n' != Text[i]) && (Internal->PositionX + LETTER_WIDTH > ApplicationView->Info->Width))
+        {
+            Internal->PositionY += LETTER_HEIGTH;
+            Internal->PositionX = 0;
+        }
+
+        /* Below the last line the console is cleared and starts again at the top */
+        if (Internal->PositionY + LETTER_HEIGTH > ApplicationView->Info->Height)
+        {
+            Internal->PositionY = 0;
+            Internal->PositionX = 0;
+            ApplicationView->FillBackground(ApplicationView, Internal->BackgroundColor);
+        }
+
         if (u'\n' != Text[i])
         {
             HiiLetterBitmap = NULL_PTR;

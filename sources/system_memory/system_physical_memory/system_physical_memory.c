@@ -154,11 +154,11 @@ STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION
         MemoryDescriptor = &MemoryDescriptors[MemoryDescriptorIndex];
         if (SystemPhysicalMemoryTotalNumberOfPages < ((MemoryDescriptor->PhysicalStart / SYSTEM_MEMORY_PAGE_SIZE) + MemoryDescriptor->PageCount))
         {
-            SystemPhysicalMemoryTotalNumberOfPages = ((MemoryDescriptor->PhysicalStart / SYSTEM_MEMORY_PAGE_SIZE) + MemoryDescriptor->PageCount);
+            SystemPhysicalMemoryTotalNumberOfPages = (MemoryDescriptor->PhysicalStart / SYSTEM_MEMORY_PAGE_SIZE) + MemoryDescriptor->PageCount;
         }
     }
 
-    PageFrameMetadataNumberOfPages = (SystemPhysicalMemoryTotalNumberOfPages * sizeof(SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_METADATA) + SYSTEM_MEMORY_PAGE_SIZE - 1) / SYSTEM_MEMORY_PAGE_SIZE;
+    PageFrameMetadataNumberOfPages = ((SystemPhysicalMemoryTotalNumberOfPages * sizeof(SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_METADATA)) + SYSTEM_MEMORY_PAGE_SIZE - 1) / SYSTEM_MEMORY_PAGE_SIZE;
     for (UINT64 MemoryDescriptorIndex = 0; MemoryDescriptorIndex < BootstrapInformation->MemoryDescriptorRegionCount; ++MemoryDescriptorIndex)
     {
         MemoryDescriptor = &MemoryDescriptors[MemoryDescriptorIndex];
@@ -186,7 +186,7 @@ STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION
             {
                 if (MemoryDescriptor->PhysicalStart == BootstrapInformation->BootstrapAllocatorReservedRegionStartAddress)
                 {
-                    MemoryDescriptorStartAddress = MemoryDescriptor->PhysicalStart + BootstrapInformation->BootstrapAllocatorReservedNumberOfPages * SYSTEM_MEMORY_PAGE_SIZE;
+                    MemoryDescriptorStartAddress = MemoryDescriptor->PhysicalStart + (BootstrapInformation->BootstrapAllocatorReservedNumberOfPages * SYSTEM_MEMORY_PAGE_SIZE);
                     MemoryDescriptorPageCount = MemoryDescriptor->PageCount - BootstrapInformation->BootstrapAllocatorReservedNumberOfPages;
                 }
                 else
@@ -235,20 +235,20 @@ STATUS API SystemPhysicalMemoryInit(IN CONST SYSTEM_MEMORY_BOOTSTRAP_INFORMATION
             FirstPageIndex = MemoryDescriptor->PhysicalStart / SYSTEM_MEMORY_PAGE_SIZE;
             for (UINT64 PageIndex = 0; PageIndex < MemoryDescriptor->PageCount; ++PageIndex)
             {
-                SystemPhysicalMemoryPageFrameMetadata[FirstPageIndex + PageIndex].Flags &= (~SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_RESERVED_FLAG);
+                SystemPhysicalMemoryPageFrameMetadata[FirstPageIndex + PageIndex].Flags &= ~SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_RESERVED_FLAG;
             }
         }
     }
 
     /* Mark Page Frame Information as reserved */
-    FirstPageFrameMetadata = (PageFrameMetadataPhysicalAddress / SYSTEM_MEMORY_PAGE_SIZE);
+    FirstPageFrameMetadata = PageFrameMetadataPhysicalAddress / SYSTEM_MEMORY_PAGE_SIZE;
     for (UINT64 PageIndex = 0; PageIndex < PageFrameMetadataNumberOfPages; PageIndex ++)
     {
         SystemPhysicalMemoryPageFrameMetadata[FirstPageFrameMetadata + PageIndex].Flags |= SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_RESERVED_FLAG;
     }
 
     /* Mark Bootstrap Memory as reserved */
-    FirstBootstrapMemoryPage = (BootstrapInformation->BootstrapAllocatorReservedRegionStartAddress / SYSTEM_MEMORY_PAGE_SIZE);
+    FirstBootstrapMemoryPage = BootstrapInformation->BootstrapAllocatorReservedRegionStartAddress / SYSTEM_MEMORY_PAGE_SIZE;
     for (UINT64 PageIndex = 0; PageIndex < BootstrapInformation->BootstrapAllocatorReservedNumberOfPages; PageIndex ++)
     {
         SystemPhysicalMemoryPageFrameMetadata[FirstBootstrapMemoryPage + PageIndex].Flags |= SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_RESERVED_FLAG;
@@ -374,7 +374,7 @@ STATUS API SystemPhysicalMemoryFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddres
     SystemPhysicalMemoryPageFrameMetadata[PageIndex].ReferenceCount--;
     if (0 == SystemPhysicalMemoryPageFrameMetadata[PageIndex].ReferenceCount)
     {
-        SystemPhysicalMemoryPageFrameMetadata[PageIndex].Flags &= (~SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_USED_FLAG);
+        SystemPhysicalMemoryPageFrameMetadata[PageIndex].Flags &= ~SYSTEM_PHYSICAL_MEMORY_PAGE_FRAME_USED_FLAG;
         Status = SystemPhysicalMemoryMergeFreeBlock(PageIndex);
         if (E_OK != Status)
         {
@@ -616,7 +616,6 @@ static STATUS API SystemPhysicalMemoryCheckAllocateRequest(IN CONST CHAR16 *Func
         goto Cleanup;
     }
 
-
 Cleanup:
     return Status;
 }
@@ -773,7 +772,7 @@ static STATUS API SystemPhysicalMemoryProcessFreeRun(IN UINT64 FirstFreePage, IN
             Order = SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1;
         }
 
-        OrderNumberOfBlocks = (1ULL << Order);
+        OrderNumberOfBlocks = 1ULL << Order;
         Status = SystemPhysicalMemoryInsertOrder(FirstFreePage, Order);
         if (E_OK != Status)
         {
@@ -782,7 +781,6 @@ static STATUS API SystemPhysicalMemoryProcessFreeRun(IN UINT64 FirstFreePage, IN
         FirstFreePage += OrderNumberOfBlocks;
         PageCount -= OrderNumberOfBlocks;
     }
-
 
 Cleanup:
     return Status;
@@ -920,7 +918,7 @@ static STATUS API SystemPhysicalMemoryMergeFreeBlock(IN UINT64 PageIndex)
         goto Cleanup;
     }
 
-    PageIndexFrameMetadata = &(SystemPhysicalMemoryPageFrameMetadata[PageIndex]);
+    PageIndexFrameMetadata = &SystemPhysicalMemoryPageFrameMetadata[PageIndex];
     CurrentOrder = PageIndexFrameMetadata->Order;
     if (CurrentOrder >= SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER)
     {
@@ -949,7 +947,7 @@ static STATUS API SystemPhysicalMemoryMergeFreeBlock(IN UINT64 PageIndex)
             goto Cleanup;
         }
 
-        PageIndex &= (~(1ULL << CurrentOrder));
+        PageIndex &= ~(1ULL << CurrentOrder);
         CurrentOrder++;
     }
 
@@ -1000,7 +998,7 @@ static STATUS API SystemPhysicalMemoryAllocatePagesFromZone(IN SYSTEM_PHYSICAL_M
     PageIndexFrameMetadata->Next = NULL_PTR;
     PageIndex = (UINT64)(PageIndexFrameMetadata - SystemPhysicalMemoryPageFrameMetadata);
 
-    /* Add remaning memory back into the Order Free List */
+    /* Add remaining memory back into the Order Free List */
     while (FoundOrder > AllocatedOrder)
     {
         FoundOrder --;

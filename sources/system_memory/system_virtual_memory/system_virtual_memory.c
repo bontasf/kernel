@@ -25,7 +25,6 @@
 
 #include "utils.h"
 #include "system_physical_memory.h"
-#include "msr.h"
 #include "system_log.h"
 #include "system_paging.h"
 
@@ -218,6 +217,7 @@ STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **
     SYSTEM_VIRTUAL_MEMORY_SPACE_SLAB *Slab = NULL_PTR;
     UINT64 SlotIndex = 0;
     PHYSICAL_ADDRESS PageMapLevel4PhysicalAddress = 0;
+    UINT64 LoadedPageMapLevel4 = 0;
 
     if (NULL_PTR == VirtualMemorySpace)
     {
@@ -253,10 +253,18 @@ STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **
     }
 
     PageMapLevel4PhysicalAddress = (*VirtualMemorySpace)->PageMapLevel4PhysicalAddress;
-    Status = SystemPagingDestroyLowerHalf(PageMapLevel4PhysicalAddress, SystemPhysicalMemoryFreePages, PhysicalToVirtual);
-    if (E_INVALID_PARAMETER == Status)
+    ASM("mov %%cr3, %0" : "=r"(LoadedPageMapLevel4));
+    if (PageMapLevel4PhysicalAddress == (LoadedPageMapLevel4 & SYSTEM_VIRTUAL_MEMORY_ROOT_ADDRESS_MASK))
     {
+        LOG_ERROR(u"DestroySpace: space %x is loaded on this core", (UINT64)*VirtualMemorySpace);
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
+    }
+
+    Status = SystemPagingDestroyLowerHalf(PageMapLevel4PhysicalAddress, SystemPhysicalMemoryFreePages, PhysicalToVirtual);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"DestroySpace: tearing down the lower half of space %x reported status %x", (UINT64)*VirtualMemorySpace, Status);
     }
 
     RootStatus = SystemPhysicalMemoryFreePages(&PageMapLevel4PhysicalAddress);
@@ -271,7 +279,7 @@ STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **
 
     (*VirtualMemorySpace)->PageMapLevel4PhysicalAddress = 0;
     (*VirtualMemorySpace)->PageMapLevel4VirtualAddress = 0;
-    Slab->FreeBitmap[SlotIndex / 64] |= (1ULL << (SlotIndex % 64));
+    Slab->FreeBitmap[SlotIndex / 64] |= 1ULL << (SlotIndex % 64);
     Slab->FreeCount++;
     *VirtualMemorySpace = NULL_PTR;
 
@@ -535,7 +543,6 @@ static STATUS API SystemVirtualMemoryCheckSpace(IN CONST CHAR16 *FunctionName, I
         goto Cleanup;
     }
 
-
 Cleanup:
     return Status;
 }
@@ -595,9 +602,9 @@ static STATUS API SystemVirtualMemoryToPagingFlags(IN CONST CHAR16 *FunctionName
         goto Cleanup;
     }
 
-    if (0 != (Flags & (~KnownFlags)))
+    if (0 != (Flags & ~KnownFlags))
     {
-        LOG_ERROR(u"%s: unknown flags %x", FunctionName, Flags & (~KnownFlags));
+        LOG_ERROR(u"%s: unknown flags %x", FunctionName, Flags & ~KnownFlags);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -766,13 +773,13 @@ static STATUS API SystemVirtualMemoryCreateSpaceInZone
         goto Cleanup;
     }
 
-    Slab->FreeBitmap[BitmapSelector] &= (~(1ULL << BitmapBit));
+    Slab->FreeBitmap[BitmapSelector] &= ~(1ULL << BitmapBit);
     Slab->FreeCount--;
-    SlotIndex = BitmapSelector * 64 + BitmapBit;
+    SlotIndex = (BitmapSelector * 64) + BitmapBit;
     Status = SystemVirtualMemoryInitSpace(&Slab->Slots[SlotIndex], Below4GiB);
     if (E_OK != Status)
     {
-        Slab->FreeBitmap[BitmapSelector] |= (1ULL << BitmapBit);
+        Slab->FreeBitmap[BitmapSelector] |= 1ULL << BitmapBit;
         Slab->FreeCount++;
         goto Cleanup;
     }
@@ -836,7 +843,7 @@ static STATUS API SystemVirtualMemoryInitSpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPAC
         PageMapLevel4[PageMapLevel4Index] = 0;
     }
 
-    /* Copy Higher Half entries into the Virtual Region */
+    /* Every space shares the kernel half */
     for (UINT64 PageMapLevel4Index = 256; PageMapLevel4Index < 512; PageMapLevel4Index ++)
     {
         PageMapLevel4[PageMapLevel4Index] = KernelPageMapLevel4[PageMapLevel4Index];

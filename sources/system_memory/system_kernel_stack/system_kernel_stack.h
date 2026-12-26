@@ -17,15 +17,23 @@
  * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef _SYSTEM_HEAP_H
-#define _SYSTEM_HEAP_H
+#ifndef _SYSTEM_KERNEL_STACK_H_
+#define _SYSTEM_KERNEL_STACK_H_
+
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
 
 #include "platform_types.h"
 
-STATUS API SystemHeapInit(VOID);
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
 
-STATUS API SystemHeapAllocate(OUT VOID **Buffer, IN CONST UINT64 Size, IN CHAR16 Tag[4]);
+STATUS API SystemKernelStackInit(VOID);
 
-STATUS API SystemHeapFree(IN OUT VOID **Buffer);
+STATUS API SystemKernelStackCreate(OUT VIRTUAL_ADDRESS *StackTop, IN UINT64 PageCount);
 
-#endif /* _SYSTEM_HEAP_H */
+STATUS API SystemKernelStackDestroy(IN OUT VIRTUAL_ADDRESS *StackTop);
+
+#endif /* _SYSTEM_KERNEL_STACK_H_ */

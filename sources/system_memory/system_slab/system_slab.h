@@ -25,7 +25,6 @@
  **************************************************************************************************/
 
 #include "platform_types.h"
-#include "system_memory_types.h"
 
 /***************************************************************************************************
  *  DEFINES
@@ -37,6 +36,8 @@
  *  TYPES
  **************************************************************************************************/
 
+typedef struct _SYSTEM_SLAB_ARENA SYSTEM_SLAB_ARENA;
+
 typedef struct _SYSTEM_SLAB_CACHE SYSTEM_SLAB_CACHE;
 
 /***************************************************************************************************
@@ -45,9 +46,12 @@ typedef struct _SYSTEM_SLAB_CACHE SYSTEM_SLAB_CACHE;
 
 STATUS API SystemSlabInit(VOID);
 
+STATUS API SystemSlabGetKernelArena(OUT SYSTEM_SLAB_ARENA **Arena);
+
 STATUS API SystemSlabCacheCreate
 (
     OUT SYSTEM_SLAB_CACHE **Cache,
+    IN SYSTEM_SLAB_ARENA *Arena,
     IN CONST CHAR16 *Tag,
     IN UINT32 ObjectSize
 );
@@ -59,5 +63,7 @@ STATUS API SystemSlabAllocate(IN SYSTEM_SLAB_CACHE *Cache, OUT VOID **Object);
 STATUS API SystemSlabCheckObject(IN SYSTEM_SLAB_CACHE *Cache, IN CONST VOID *Object);
 
 STATUS API SystemSlabFree(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID **Object);
+
+STATUS API SystemSlabFindCache(IN SYSTEM_SLAB_ARENA *Arena, IN CONST VOID *Object, OUT SYSTEM_SLAB_CACHE **Cache);
 
 #endif /* _SYSTEM_SLAB_H_ */

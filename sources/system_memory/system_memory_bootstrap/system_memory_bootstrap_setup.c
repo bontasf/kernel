@@ -41,8 +41,9 @@
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_DIRECT_MAP_BASE_ADDRESS   (0xFFFF800000000000ULL)
 
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_STACK_TOP          (0xFFFFFFFFFFFFF000ULL)
-/* Kernel-half root entries that never hold code: the direct map, the kernel region and the device region, the interrupt stacks, the static arena */
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_KERNEL_HALF_ROOT_ENTRY_COUNT        (256ULL)
+
+/* Kernel-half root entries that never hold code: the direct map, the kernel region and the device region, the interrupt stacks, the static arena */
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_DATA_REGIONS_FIRST_ROOT_ENTRY       (256ULL)
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_DATA_REGIONS_ROOT_ENTRY_COUNT       (128ULL)
 #define SYSTEM_MEMORY_BOOTSTRAP_SETUP_INTERRUPT_STACKS_ROOT_ENTRY         (448ULL)
@@ -208,27 +209,6 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
                 goto Cleanup;
             }
         }
-
-        else if (MemoryFramebuffer == MemoryDescriptorRegions[DescriptorIndex].Type)
-        {
-            Status = SystemPagingMapPages
-            (
-                BootstrapInformation->PageMapLevel4PhysicalAddress,
-                BootstrapInformation->DirectMapBaseAddress + MemoryDescriptor->PhysicalStart,
-                MemoryDescriptor->PhysicalStart,
-                MemoryDescriptor->PageCount,
-                SYSTEM_PAGING_MEMORY_FLAG_READ_WRITE,
-                MemoryCacheWriteCombining,
-                &SystemMemoryBootstrapAllocatorTake,
-                &SystemMemoryBootstrapSetupPhysicalToVirtual
-            );
-
-            if (E_OK != Status)
-            {
-                goto Cleanup;
-            }
-        }
-
         else if (MemoryKernelImage == MemoryDescriptorRegions[DescriptorIndex].Type)
         {
             Status = SystemPagingMapPages
@@ -312,7 +292,7 @@ STATUS API SystemMemoryBootstrapSetupHigherHalfKernel(IN OUT SYSTEM_MEMORY_BOOTS
     {
         goto Cleanup;
     }
-    LOG_INFO(u"Kernel Base Address: %x", KernelPhysicalAddress);
+    LOG_INFO(u"HigherHalfKernel: kernel image at physical address %x", KernelPhysicalAddress);
 
     Status = SystemMemoryBootstrapRelocatorApply(BootstrapInformation->KernelBaseAddress);
     if (E_OK != Status)
@@ -438,15 +418,14 @@ static STATUS API SystemMemoryBootstrapSetupMemorySurvey(IN CONST SYSTEM_MEMORY_
     {
         if ((MemoryUsable == MemoryRegionDescriptors[MemoryDescriptorIndex].Type) ||
             (MemoryBootloader == MemoryRegionDescriptors[MemoryDescriptorIndex].Type) ||
-            (MemoryACPI == MemoryRegionDescriptors[MemoryDescriptorIndex].Type) ||
-            (MemoryFramebuffer == MemoryRegionDescriptors[MemoryDescriptorIndex].Type))
+            (MemoryACPI == MemoryRegionDescriptors[MemoryDescriptorIndex].Type))
         {
             NumberOfPages += MemoryRegionDescriptors[MemoryDescriptorIndex].PageCount;
         }
 
         if (MemoryKernelImage == MemoryRegionDescriptors[MemoryDescriptorIndex].Type)
         {
-            NumberOfPages += (MemoryRegionDescriptors[MemoryDescriptorIndex].PageCount * 2);
+            NumberOfPages += MemoryRegionDescriptors[MemoryDescriptorIndex].PageCount * 2;
         }
     }
 

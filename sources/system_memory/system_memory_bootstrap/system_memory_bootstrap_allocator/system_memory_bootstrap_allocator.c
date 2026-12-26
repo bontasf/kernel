@@ -168,7 +168,7 @@ STATUS API SystemMemoryBootstrapAllocatorTake(OUT PHYSICAL_ADDRESS *StartAddress
         goto Cleanup;
     }
 
-    *StartAddress = SystemMemoryBootstrapAllocatorState.StartAddress + SYSTEM_MEMORY_PAGE_SIZE * SystemMemoryBootstrapAllocatorState.NumberOfUsedPages;
+    *StartAddress = SystemMemoryBootstrapAllocatorState.StartAddress + (SYSTEM_MEMORY_PAGE_SIZE * SystemMemoryBootstrapAllocatorState.NumberOfUsedPages);
     SystemMemoryBootstrapAllocatorState.NumberOfUsedPages += NumberOfPages;
 
 Cleanup:

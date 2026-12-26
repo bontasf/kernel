@@ -200,7 +200,7 @@ STATUS API SystemPagingInitProcessor(VOID)
     ASM("mov %0, %%cr0" : : "r"(ControlRegister) : "memory");
 
     ASM("mov %%cr4, %0" : "=r"(ControlRegister));
-    ControlRegister &= (~SYSTEM_PAGING_CONTROL_REGISTER_4_PAGE_GLOBAL_ENABLE);
+    ControlRegister &= ~SYSTEM_PAGING_CONTROL_REGISTER_4_PAGE_GLOBAL_ENABLE;
     ASM("mov %0, %%cr4" : : "r"(ControlRegister) : "memory");
 
 Cleanup:
@@ -251,9 +251,9 @@ STATUS API SystemPagingMapPages
         goto Cleanup;
     }
 
-    if (0 != (Flags & (~SYSTEM_PAGING_MEMORY_FLAGS_ALL)))
+    if (0 != (Flags & ~SYSTEM_PAGING_MEMORY_FLAGS_ALL))
     {
-        LOG_ERROR(u"MapPages: unknown flags %x", Flags & (~SYSTEM_PAGING_MEMORY_FLAGS_ALL));
+        LOG_ERROR(u"MapPages: unknown flags %x", Flags & ~SYSTEM_PAGING_MEMORY_FLAGS_ALL);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -306,7 +306,7 @@ STATUS API SystemPagingMapPages
             goto Cleanup;
         }
 
-        if (0 != ((*(WalkResult.Entry) & SYSTEM_PAGING_ENTRY_PRESENT_MASK)))
+        if (0 != (*WalkResult.Entry & SYSTEM_PAGING_ENTRY_PRESENT_MASK))
         {
             LOG_ERROR(u"MapPages: %x is already mapped", CurrentVirtualAddress);
             FailedMapIndex = PageIndex;
@@ -330,17 +330,17 @@ STATUS API SystemPagingMapPages
             goto Cleanup;
         }
 
-        PageTableEntry = (CurrentPhysicalAddress & SYSTEM_PAGING_ENTRY_ADDRESS_MASK);
+        PageTableEntry = CurrentPhysicalAddress & SYSTEM_PAGING_ENTRY_ADDRESS_MASK;
         PageTableEntry |= SYSTEM_PAGING_ENTRY_PRESENT_MASK;
-        if (0 != (((UINT64)MemoryCacheType) & (1ULL << 0ULL)))
+        if (0 != ((UINT64)MemoryCacheType & (1ULL << 0ULL)))
         {
             PageTableEntry |= SYSTEM_PAGING_ENTRY_WRITE_THROUGH_MASK;
         }
-        if (0 != (((UINT64)MemoryCacheType) & (1ULL << 1ULL)))
+        if (0 != ((UINT64)MemoryCacheType & (1ULL << 1ULL)))
         {
             PageTableEntry |= SYSTEM_PAGING_ENTRY_CACHE_DISABLE_MASK;
         }
-        if (0 != (((UINT64)MemoryCacheType) & (1ULL << 2ULL)))
+        if (0 != ((UINT64)MemoryCacheType & (1ULL << 2ULL)))
         {
             PageTableEntry |= SYSTEM_PAGING_ENTRY_PAGE_ATTRIBUTE_TABLE_MASK;
         }
@@ -357,7 +357,7 @@ STATUS API SystemPagingMapPages
             PageTableEntry |= SYSTEM_PAGING_ENTRY_USER_SUPERVISOR_MASK;
         }
 
-        *(WalkResult.Entry) = PageTableEntry;
+        *WalkResult.Entry = PageTableEntry;
         CurrentPhysicalAddress += SYSTEM_MEMORY_PAGE_SIZE;
         CurrentVirtualAddress += SYSTEM_MEMORY_PAGE_SIZE;
     }
@@ -399,7 +399,7 @@ STATUS API SystemPagingUnmapPages
     /* First pass: every page must be mapped before anything changes */
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
-        CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
+        CurrentVirtualAddress = VirtualAddress + (PageIndex * SYSTEM_MEMORY_PAGE_SIZE);
         Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if ((E_OK == Status) && (SystemPagingPageLevelPageTable != WalkResult.PageLevel))
         {
@@ -421,7 +421,7 @@ STATUS API SystemPagingUnmapPages
     /* Second pass: clear each entry and drop its translation; frames and tables stay */
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
-        CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
+        CurrentVirtualAddress = VirtualAddress + (PageIndex * SYSTEM_MEMORY_PAGE_SIZE);
         Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if (E_OK != Status)
         {
@@ -540,17 +540,17 @@ STATUS API SystemPagingQuery
     {
         if (0 != (WalkEntry & SYSTEM_PAGING_ENTRY_WRITE_THROUGH_MASK))
         {
-            MemoryCacheTypeResult |= (1ULL << 0ULL);
+            MemoryCacheTypeResult |= 1ULL << 0ULL;
         }
 
         if (0 != (WalkEntry & SYSTEM_PAGING_ENTRY_CACHE_DISABLE_MASK))
         {
-            MemoryCacheTypeResult |= (1ULL << 1ULL);
+            MemoryCacheTypeResult |= 1ULL << 1ULL;
         }
 
         if (0 != (WalkEntry & SYSTEM_PAGING_ENTRY_PAGE_ATTRIBUTE_TABLE_MASK))
         {
-            MemoryCacheTypeResult |= (1ULL << 2ULL);
+            MemoryCacheTypeResult |= 1ULL << 2ULL;
         }
 
         *MemoryCacheType = (MEMORY_CACHE_TYPE)MemoryCacheTypeResult;
@@ -583,9 +583,9 @@ STATUS API SystemPagingUpdateFlags
         goto Cleanup;
     }
 
-    if (0 != (Flags & (~SYSTEM_PAGING_MEMORY_FLAGS_UPDATABLE)))
+    if (0 != (Flags & ~SYSTEM_PAGING_MEMORY_FLAGS_UPDATABLE))
     {
-        LOG_ERROR(u"UpdateFlags: flags %x cannot be changed, only read-write and execute can", Flags & (~SYSTEM_PAGING_MEMORY_FLAGS_UPDATABLE));
+        LOG_ERROR(u"UpdateFlags: flags %x cannot be changed, only read-write and execute can", Flags & ~SYSTEM_PAGING_MEMORY_FLAGS_UPDATABLE);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -593,7 +593,7 @@ STATUS API SystemPagingUpdateFlags
     /* First pass: every page must be mapped before anything changes */
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
-        CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
+        CurrentVirtualAddress = VirtualAddress + (PageIndex * SYSTEM_MEMORY_PAGE_SIZE);
         Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if ((E_OK == Status) && (SystemPagingPageLevelPageTable != WalkResult.PageLevel))
         {
@@ -622,7 +622,7 @@ STATUS API SystemPagingUpdateFlags
     /* Second pass: write each entry and drop its stale translation */
     for (UINT64 PageIndex = 0; PageIndex < PageCount; PageIndex++)
     {
-        CurrentVirtualAddress = VirtualAddress + PageIndex * SYSTEM_MEMORY_PAGE_SIZE;
+        CurrentVirtualAddress = VirtualAddress + (PageIndex * SYSTEM_MEMORY_PAGE_SIZE);
         Status = SystemPagingWalkVirtualMemorySpace(PageMapLevel4PhysicalAddress, CurrentVirtualAddress, FALSE, &WalkResult, NULL_PTR, PhysicalToVirtual);
         if (E_OK != Status)
         {
@@ -636,7 +636,7 @@ STATUS API SystemPagingUpdateFlags
         }
         else
         {
-            *WalkResult.Entry &= (~SYSTEM_PAGING_ENTRY_READ_WRITE_MASK);
+            *WalkResult.Entry &= ~SYSTEM_PAGING_ENTRY_READ_WRITE_MASK;
         }
 
         if (0 == (Flags & SYSTEM_PAGING_MEMORY_FLAG_EXECUTE))
@@ -645,7 +645,7 @@ STATUS API SystemPagingUpdateFlags
         }
         else
         {
-            *WalkResult.Entry &= (~SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK);
+            *WalkResult.Entry &= ~SYSTEM_PAGING_ENTRY_EXECUTE_DISABLE_MASK;
         }
 
         Status = SystemPagingInvalidatePage(CurrentVirtualAddress);
@@ -897,7 +897,6 @@ static STATUS API SystemPagingCheckRange
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
-
 
 Cleanup:
     return Status;
@@ -1195,35 +1194,35 @@ static STATUS API SystemPagingWalkVirtualMemorySpace
 
     if (NULL_PTR == WalkResult)
     {
-        LOG_ERROR(u"Walk: walk result output is NULL");
+        LOG_ERROR(u"WalkVirtualMemorySpace: walk result output is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
     {
-        LOG_ERROR(u"Walk: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        LOG_ERROR(u"WalkVirtualMemorySpace: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if ((VirtualAddress >= SYSTEM_MEMORY_LOWER_HALF_END) && (VirtualAddress < SYSTEM_MEMORY_HIGHER_HALF_START))
     {
-        LOG_ERROR(u"Walk: virtual address %x is not canonical", VirtualAddress);
+        LOG_ERROR(u"WalkVirtualMemorySpace: virtual address %x is not canonical", VirtualAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (NULL_PTR == PhysicalToVirtual)
     {
-        LOG_ERROR(u"Walk: physical to virtual callback is NULL");
+        LOG_ERROR(u"WalkVirtualMemorySpace: physical to virtual callback is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if ((TRUE == CreateIfMissing) && (NULL_PTR == AllocatePages))
     {
-        LOG_ERROR(u"Walk: asked to create tables without an allocate pages callback");
+        LOG_ERROR(u"WalkVirtualMemorySpace: asked to create tables without an allocate pages callback");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

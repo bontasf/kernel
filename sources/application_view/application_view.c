@@ -19,7 +19,7 @@
 
 #include "application_view.h"
 
-#include "system_physical_memory.h"
+#include "system_heap.h"
 #include "system_video.h"
 #include "utils.h"
 
@@ -57,7 +57,7 @@ STATUS API ApplicationViewInit(
         goto Cleanup;
     }
 
-    SystemPhysicalMemoryAllocatePool((VOID **)&ApplicationViewOutput, sizeof(*ApplicationViewOutput));
+    (VOID) SystemHeapAllocate((VOID **)&ApplicationViewOutput, sizeof(*ApplicationViewOutput));
     if (NULL_PTR == ApplicationViewOutput)
     {
         Status = E_NOT_OK;
@@ -65,7 +65,7 @@ STATUS API ApplicationViewInit(
     }
 
     ApplicationViewOutput->Info = NULL_PTR;
-    SystemPhysicalMemoryAllocatePool((VOID **)&ApplicationViewOutput->Info, sizeof(*ApplicationViewOutput->Info));
+    (VOID) SystemHeapAllocate((VOID **)&ApplicationViewOutput->Info, sizeof(*ApplicationViewOutput->Info));
     if (NULL_PTR == ApplicationViewOutput->Info)
     {
         Status = E_NOT_OK;
@@ -73,7 +73,7 @@ STATUS API ApplicationViewInit(
     }
 
     ApplicationViewOutput->Info->FrameBuffer = NULL_PTR;
-    SystemPhysicalMemoryAllocatePool((VOID **)&ApplicationViewOutput->Info->FrameBuffer, Width * Height * sizeof(*ApplicationViewOutput->Info->FrameBuffer));
+    (VOID) SystemHeapAllocate((VOID **)&ApplicationViewOutput->Info->FrameBuffer, Width * Height * sizeof(*ApplicationViewOutput->Info->FrameBuffer));
     if (NULL_PTR == ApplicationViewOutput->Info->FrameBuffer)
     {
         Status = E_NOT_OK;
@@ -102,14 +102,14 @@ Cleanup:
             {
                 if (NULL_PTR != ApplicationViewOutput->Info->FrameBuffer)
                 {
-                    SystemPhysicalMemoryFreePool((VOID **)&ApplicationViewOutput->Info->FrameBuffer, Width * Height * sizeof(*ApplicationViewOutput->Info->FrameBuffer));
+                    (VOID) SystemHeapFree((VOID **)&ApplicationViewOutput->Info->FrameBuffer);
                     ApplicationViewOutput->Info->FrameBuffer = NULL_PTR;
                 }
 
-                SystemPhysicalMemoryFreePool((VOID **)&ApplicationViewOutput->Info, sizeof(*ApplicationViewOutput->Info));
+                (VOID) SystemHeapFree((VOID **)&ApplicationViewOutput->Info);
                 ApplicationViewOutput->Info = NULL_PTR;
             }
-            SystemPhysicalMemoryFreePool((VOID **)&ApplicationViewOutput, sizeof(*ApplicationViewOutput));
+            (VOID) SystemHeapFree((VOID **)&ApplicationViewOutput);
             ApplicationViewOutput = NULL_PTR;
         }
     }
@@ -181,6 +181,20 @@ STATUS API ApplicationViewDrawHiiLetterBitmap(
     }
 
     if (NULL_PTR == ApplicationViewInfo->FrameBuffer)
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    if ((NULL_PTR == HiiLetterBitmap) || (NULL_PTR == HiiLetterBitmap->LetterBuffer))
+    {
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    /* A glyph that does not fit entirely inside the view is not drawn */
+    if ((PositionX + HiiLetterBitmap->LetterWidth > ApplicationViewInfo->Width) ||
+        (PositionY + HiiLetterBitmap->LetterHeight > ApplicationViewInfo->Height))
     {
         Status = E_NOT_OK;
         goto Cleanup;
