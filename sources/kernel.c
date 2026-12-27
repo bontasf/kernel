@@ -29,6 +29,7 @@
 #include "system_dma_region.h"
 #include "system_driver_instance.h"
 #include "system_driver_slot.h"
+#include "system_completion.h"
 #include "system_time.h"
 #include "utils.h"
 #include "console_controller.h"
@@ -263,6 +264,11 @@ STATUS API HigherHafKernelEntry(VOID)
     }
 
     if (E_OK != SystemDriverSlotInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemCompletionInit())
     {
         while(1);
     }
