@@ -54,12 +54,10 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/keyboard_scan_code \
 			   -Isources/ps2_controller \
 			   -Isources/pcie_controller \
-			   -Isources/mass_storage/ahci_controller \
-			   -Isources/mass_storage/partition_manager \
-			   -Isources/system_mass_storage \
 			   -Isources/msr \
                -I../bootloader/sources \
 			   -I../platform \
+			   -I../driver_interface \
 			   -I../utils
 
 SOURCES = sources/kernel.c \
@@ -89,11 +87,7 @@ SOURCES = sources/kernel.c \
 		  sources/keyboard_scan_code/keyboard_layout.c \
 		  sources/ps2_controller/ps2_controller.c \
 		  sources/pcie_controller/pcie_controller.c \
-		  sources/mass_storage/ahci_controller/ahci_controller.c \
-		  sources/mass_storage/ahci_controller/port_controller/sata_port_controller/sata_port_controller.c \
-		  sources/mass_storage/partition_manager/partition_manager.c \
-		  sources/mass_storage/partition_manager/file_systems/fat32/fat32_partition_manager.c \
-		  sources/system_mass_storage/system_mass_storage.c \
+		  sources/system_driver/system_driver_interface_check/system_driver_interface_check.c \
 		  sources/local_apic/local_apic.c \
 		  sources/io_apic/io_apic.c \
 		  sources/uart/uart.c \
@@ -131,6 +125,8 @@ $(OUTPUT_DIRECTORY)/shared/%.o: ../%.c
 $(OUTPUT_DIRECTORY)/%.o: %.c
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE_DIRS) -c $< -o $@
+
+$(OUTPUT_DIRECTORY)/sources/system_driver/system_driver_interface_check/system_driver_interface_check.o: CFLAGS += -Werror
 
 -include $(DEPENDENCIES)
 

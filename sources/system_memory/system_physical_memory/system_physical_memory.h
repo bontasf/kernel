@@ -43,10 +43,6 @@ STATUS API SystemPhysicalMemoryIncreaseReferenceCount(IN PHYSICAL_ADDRESS Physic
 
 STATUS API SystemPhysicalMemoryDecreaseReferenceCount(IN PHYSICAL_ADDRESS PhysicalAddress);
 
-STATUS API SystemPhysicalMemoryAllocatePool(OUT VOID **Buffer, IN CONST UINT64 Size);
-
-STATUS API SystemPhysicalMemoryFreePool(IN OUT VOID **Buffer, IN CONST UINT64 Size);
-
 STATUS API SystemPhysicalMemoryGetTrampolinePage(OUT PHYSICAL_ADDRESS *PhysicalAddress);
 
 STATUS API SystemPhysicalMemoryGetBlockPageCount

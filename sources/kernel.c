@@ -45,8 +45,6 @@
 #include "pic.h"
 #include "port.h"
 #include "pcie_controller.h"
-#include "ahci_controller.h"
-#include "system_mass_storage.h"
 #include "uart.h"
 #include "exception_handler.h"
 #include "system_paging.h"

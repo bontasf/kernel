@@ -443,63 +443,6 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemPhysicalMemoryAllocatePool(OUT VOID **Buffer, IN CONST UINT64 Size)
-{
-    STATUS Status = E_OK;
-    PHYSICAL_ADDRESS PhysicalAddress = 0;
-
-    if (NULL_PTR == Buffer)
-    {
-        LOG_ERROR(u"AllocatePool: buffer output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    *Buffer = NULL_PTR;
-
-    if (0 == Size)
-    {
-        LOG_ERROR(u"AllocatePool: size is 0");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    Status = SystemPhysicalMemoryAllocatePages(&PhysicalAddress, (Size + SYSTEM_MEMORY_PAGE_SIZE - 1) / SYSTEM_MEMORY_PAGE_SIZE);
-    if (E_OK != Status)
-    {
-        goto Cleanup;
-    }
-
-    *Buffer = (VOID *)PhysicalAddress;
-
-Cleanup:
-    return Status;
-}
-
-STATUS API SystemPhysicalMemoryFreePool(IN OUT VOID **Buffer, IN CONST UINT64 Size)
-{
-    STATUS Status = E_OK;
-
-    if (NULL_PTR == Buffer)
-    {
-        LOG_ERROR(u"FreePool: buffer pointer is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 == Size)
-    {
-        LOG_ERROR(u"FreePool: size is 0");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    Status = SystemPhysicalMemoryFreePages((PHYSICAL_ADDRESS *)Buffer);
-
-Cleanup:
-    return Status;
-}
-
 STATUS API SystemPhysicalMemoryGetTrampolinePage(OUT PHYSICAL_ADDRESS *PhysicalAddress)
 {
     STATUS Status = E_OK;
