@@ -48,6 +48,10 @@ STATUS API SystemSlabInit(VOID);
 
 STATUS API SystemSlabGetKernelArena(OUT SYSTEM_SLAB_ARENA **Arena);
 
+STATUS API SystemSlabArenaCreate(OUT SYSTEM_SLAB_ARENA **Arena, IN VIRTUAL_ADDRESS BaseAddress, IN UINT64 PageCount);
+
+STATUS API SystemSlabArenaDestroy(IN OUT SYSTEM_SLAB_ARENA **Arena);
+
 STATUS API SystemSlabCacheCreate
 (
     OUT SYSTEM_SLAB_CACHE **Cache,
