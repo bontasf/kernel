@@ -241,7 +241,6 @@ STATUS API SystemHeapCreate(OUT SYSTEM_HEAP **Heap, IN SYSTEM_SLAB_ARENA *Arena,
 {
     STATUS Status = E_OK;
     SYSTEM_HEAP *NewHeap = NULL_PTR;
-    VOID *NewHeapObject = NULL_PTR;
     UINT64 LiveAddress = 0;
     UINT64 LivePageCount = 0;
     UINT64 CacheFailedIndex = 0;
@@ -282,14 +281,13 @@ STATUS API SystemHeapCreate(OUT SYSTEM_HEAP **Heap, IN SYSTEM_SLAB_ARENA *Arena,
     }
 
     IsUndoNeeded = TRUE;
-    Status = SystemSlabAllocate(SystemHeapRecordCache, &NewHeapObject);
+    Status = SystemSlabAllocate(SystemHeapRecordCache, (VOID **)&NewHeap);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Create: allocating the heap record failed with status %x", Status);
         goto Cleanup;
     }
 
-    NewHeap = (SYSTEM_HEAP *)NewHeapObject;
     MemorySet(NewHeap, 0, sizeof(*NewHeap));
     NewHeap->Arena = Arena;
     NewHeap->Region = Region;
@@ -320,9 +318,9 @@ Cleanup:
         {
             (VOID) SystemSlabCacheDestroy(&NewHeap->Caches[CacheIndex]);
         }
-        if (NULL_PTR != NewHeapObject)
+        if (NULL_PTR != NewHeap)
         {
-            (VOID) SystemSlabFree(SystemHeapRecordCache, &NewHeapObject);
+            (VOID) SystemSlabFree(SystemHeapRecordCache, (VOID **)&NewHeap);
         }
     }
 
@@ -337,7 +335,6 @@ STATUS API SystemHeapDestroy(IN OUT SYSTEM_HEAP **Heap)
     VIRTUAL_ADDRESS PreviousAddress = 0;
     VIRTUAL_ADDRESS Address = 0;
     UINT64 PageCount = 0;
-    VOID *HeapObject = NULL_PTR;
 
     if (NULL_PTR == Heap)
     {
@@ -387,15 +384,12 @@ STATUS API SystemHeapDestroy(IN OUT SYSTEM_HEAP **Heap)
         goto Cleanup;
     }
 
-    HeapObject = (VOID *)(*Heap);
-    Status = SystemSlabFree(SystemHeapRecordCache, &HeapObject);
+    Status = SystemSlabFree(SystemHeapRecordCache, (VOID **)Heap);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Destroy: freeing the heap record failed with status %x", Status);
         goto Cleanup;
     }
-
-    *Heap = NULL_PTR;
 
 Cleanup:
     return Status;

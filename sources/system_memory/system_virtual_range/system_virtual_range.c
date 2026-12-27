@@ -156,8 +156,6 @@ STATUS API SystemVirtualRangeRegionCreate
     UINT64 NewRegionLastAddress = 0;
     UINT64 CurrentRegionLastAddress = 0;
     SYSTEM_VIRTUAL_RANGE_REGION *OverlappingRegion = NULL_PTR;
-    VOID *NewRegionObject = NULL_PTR;
-    VOID *NewRangeObject = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE_REGION *NewRegion = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE *NewRange = NULL_PTR;
 
@@ -223,23 +221,20 @@ STATUS API SystemVirtualRangeRegionCreate
         goto Cleanup;
     }
 
-    Status = SystemSlabAllocate(SystemVirtualRangeRegionCache, &NewRegionObject);
+    Status = SystemSlabAllocate(SystemVirtualRangeRegionCache, (VOID **)&NewRegion);
     if (E_OK != Status)
     {
         LOG_ERROR(u"RegionCreate: taking a region record failed with status %x", Status);
         goto Cleanup;
     }
 
-    Status = SystemSlabAllocate(SystemVirtualRangeRecordCache, &NewRangeObject);
+    Status = SystemSlabAllocate(SystemVirtualRangeRecordCache, (VOID **)&NewRange);
     if (E_OK != Status)
     {
         LOG_ERROR(u"RegionCreate: taking a range record failed with status %x", Status);
-        (VOID) SystemSlabFree(SystemVirtualRangeRegionCache, &NewRegionObject);
+        (VOID) SystemSlabFree(SystemVirtualRangeRegionCache, (VOID **)&NewRegion);
         goto Cleanup;
     }
-
-    NewRegion = (SYSTEM_VIRTUAL_RANGE_REGION *)NewRegionObject;
-    NewRange = (SYSTEM_VIRTUAL_RANGE *)NewRangeObject;
 
     NewRange->Address = BaseAddress;
     NewRange->PageCount = PageCount;
@@ -262,8 +257,6 @@ STATUS API SystemVirtualRangeRegionDestroy(IN OUT SYSTEM_VIRTUAL_RANGE_REGION **
 {
     STATUS Status = E_OK;
     STATUS FreeStatus = E_OK;
-    VOID *OnlyRangeObject = NULL_PTR;
-    VOID *RegionObject = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE *OnlyRange = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE_REGION *PreviousRegion = NULL_PTR;
 
@@ -311,20 +304,17 @@ STATUS API SystemVirtualRangeRegionDestroy(IN OUT SYSTEM_VIRTUAL_RANGE_REGION **
         PreviousRegion->Next = (*Region)->Next;
     }
 
-    OnlyRangeObject = (VOID *)OnlyRange;
-    RegionObject = (VOID *)*Region;
-
-    FreeStatus = SystemSlabFree(SystemVirtualRangeRecordCache, &OnlyRangeObject);
+    FreeStatus = SystemSlabFree(SystemVirtualRangeRecordCache, (VOID **)&OnlyRange);
     if (E_OK != FreeStatus)
     {
-        LOG_ERROR(u"RegionDestroy: giving back the free range record %x failed with status %x", (UINT64)OnlyRange, FreeStatus);
+        LOG_ERROR(u"RegionDestroy: giving back the free range record failed with status %x", FreeStatus);
         Status = E_NOT_OK;
     }
 
-    FreeStatus = SystemSlabFree(SystemVirtualRangeRegionCache, &RegionObject);
+    FreeStatus = SystemSlabFree(SystemVirtualRangeRegionCache, (VOID **)Region);
     if (E_OK != FreeStatus)
     {
-        LOG_ERROR(u"RegionDestroy: giving back the region record %x failed with status %x", (UINT64)*Region, FreeStatus);
+        LOG_ERROR(u"RegionDestroy: giving back the region record failed with status %x", FreeStatus);
         Status = E_NOT_OK;
     }
 
@@ -831,7 +821,6 @@ static STATUS API SystemVirtualRangeSplit
 {
     STATUS Status = E_OK;
     UINT64 NeededPages = 0;
-    VOID *NewRangeObject = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE *NewRange = NULL_PTR;
 
     if (NULL_PTR == Region)
@@ -883,14 +872,13 @@ static STATUS API SystemVirtualRangeSplit
     }
     else
     {
-        Status = SystemSlabAllocate(SystemVirtualRangeRecordCache, &NewRangeObject);
+        Status = SystemSlabAllocate(SystemVirtualRangeRecordCache, (VOID **)&NewRange);
         if (E_OK != Status)
         {
             LOG_ERROR(u"Split: taking a record for the rest of range %x failed with status %x", (UINT64)Range, Status);
             goto Cleanup;
         }
 
-        NewRange = (SYSTEM_VIRTUAL_RANGE *)NewRangeObject;
         NewRange->Address = Range->Address + (NeededPages * SYSTEM_MEMORY_PAGE_SIZE);
         NewRange->PageCount = Range->PageCount - NeededPages;
         NewRange->IsLive = FALSE;
@@ -921,7 +909,6 @@ static STATUS API SystemVirtualRangeMerge(IN SYSTEM_VIRTUAL_RANGE_REGION *Region
     STATUS FreeRangeStatus = E_OK;
     SYSTEM_VIRTUAL_RANGE *NextRange = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE *PreviousRange = NULL_PTR;
-    VOID *RangeObject = NULL_PTR;
 
     if (NULL_PTR == Region)
     {
@@ -976,8 +963,7 @@ static STATUS API SystemVirtualRangeMerge(IN SYSTEM_VIRTUAL_RANGE_REGION *Region
 
         NextRange->Next = NULL_PTR;
         NextRange->Previous = NULL_PTR;
-        RangeObject = (VOID *)NextRange;
-        FreeNextRangeStatus = SystemSlabFree(SystemVirtualRangeRecordCache, &RangeObject);
+        FreeNextRangeStatus = SystemSlabFree(SystemVirtualRangeRecordCache, (VOID **)&NextRange);
     }
 
     PreviousRange = Range->Previous;
@@ -992,8 +978,7 @@ static STATUS API SystemVirtualRangeMerge(IN SYSTEM_VIRTUAL_RANGE_REGION *Region
 
         Range->Next = NULL_PTR;
         Range->Previous = NULL_PTR;
-        RangeObject = (VOID *)Range;
-        FreeRangeStatus = SystemSlabFree(SystemVirtualRangeRecordCache, &RangeObject);
+        FreeRangeStatus = SystemSlabFree(SystemVirtualRangeRecordCache, (VOID **)&Range);
     }
 
     if ((E_OK != FreeNextRangeStatus) || (E_OK != FreeRangeStatus))

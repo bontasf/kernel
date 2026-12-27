@@ -133,7 +133,6 @@ STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN 
     BOOLEAN NeedsReclaim = FALSE;
     UINT64 WindowIndex = 0;
     VIRTUAL_ADDRESS WindowAddress = 0;
-    VOID *NewInstanceObject = NULL_PTR;
     SYSTEM_DRIVER_INSTANCE *NewInstance = NULL_PTR;
 
     if (NULL_PTR == SystemDriverInstanceRecordCache)
@@ -170,7 +169,7 @@ STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN 
         goto Cleanup;
     }
 
-    Status = SystemSlabAllocate(SystemDriverInstanceRecordCache, &NewInstanceObject);
+    Status = SystemSlabAllocate(SystemDriverInstanceRecordCache, (VOID **)&NewInstance);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Create: allocating the instance record failed with status %x", Status);
@@ -181,13 +180,12 @@ STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN 
     if (E_OK != Status)
     {
         LOG_ERROR(u"Create: no window for a new instance, status %x", Status);
-        (VOID) SystemSlabFree(SystemDriverInstanceRecordCache, &NewInstanceObject);
+        (VOID) SystemSlabFree(SystemDriverInstanceRecordCache, (VOID **)&NewInstance);
         goto Cleanup;
     }
 
     NeedsReclaim = TRUE;
 
-    NewInstance = (SYSTEM_DRIVER_INSTANCE *)NewInstanceObject;
     MemorySet(NewInstance, 0, sizeof(*NewInstance));
     MemoryCopy(&NewInstance->Descriptor, Driver, Driver->StructSize);
     SystemDriverInstanceLastContext = SystemDriverInstanceLastContext + 1;
@@ -606,7 +604,6 @@ static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instanc
     STATUS Status = E_OK;
     STATUS DestroyStatus = E_OK;
     SYSTEM_DRIVER_INSTANCE **Link = NULL_PTR;
-    VOID *InstanceObject = NULL_PTR;
 
     if (NULL_PTR == Instance)
     {
@@ -669,11 +666,10 @@ static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instanc
     *Link = Instance->Next;
     SystemDriverInstanceUsedWindows &= ~(1ULL << Instance->WindowIndex);
 
-    InstanceObject = (VOID *)Instance;
-    Status = SystemSlabFree(SystemDriverInstanceRecordCache, &InstanceObject);
+    Status = SystemSlabFree(SystemDriverInstanceRecordCache, (VOID **)&Instance);
     if (E_OK != Status)
     {
-        LOG_ERROR(u"Reclaim: freeing the record of instance %x failed with status %x", (UINT64)Instance, Status);
+        LOG_ERROR(u"Reclaim: freeing the instance record failed with status %x", Status);
         goto Cleanup;
     }
 

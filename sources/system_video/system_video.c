@@ -107,7 +107,6 @@ STATUS API SystemVideoRegisterApplicationView(IN CONST APPLICATION_VIEW *Applica
 {
     STATUS Status = E_OK;
     CONST APPLICATION_VIEW **NewApplications = NULL_PTR;
-    VOID *OldApplications = NULL_PTR;
     UINT64 NewCapacity = 0;
 
     if (FALSE == IsInitialized)
@@ -140,8 +139,7 @@ STATUS API SystemVideoRegisterApplicationView(IN CONST APPLICATION_VIEW *Applica
         if (0 != NumberOfApplications)
         {
             MemoryCopy(NewApplications, Applications, NumberOfApplications * sizeof(*Applications));
-            OldApplications = (VOID *)Applications;
-            (VOID) SystemHeapFree(&OldApplications);
+            (VOID) SystemHeapFree((VOID **)&Applications);
         }
 
         Applications = NewApplications;

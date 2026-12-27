@@ -58,6 +58,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_driver/system_driver_registry \
 			   -Isources/system_driver/system_driver_instance \
 			   -Isources/system_driver/system_driver_services \
+			   -Isources/system_driver/system_driver_slot \
                -I../bootloader/sources \
 			   -I../platform \
 			   -I../driver_interface \
@@ -94,6 +95,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_driver/system_driver_registry/system_driver_registry.c \
 		  sources/system_driver/system_driver_instance/system_driver_instance.c \
 		  sources/system_driver/system_driver_services/system_driver_services.c \
+		  sources/system_driver/system_driver_slot/system_driver_slot.c \
 		  sources/local_apic/local_apic.c \
 		  sources/io_apic/io_apic.c \
 		  sources/uart/uart.c \

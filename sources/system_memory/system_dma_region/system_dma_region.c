@@ -142,7 +142,6 @@ STATUS API SystemDmaRegionCreate(OUT SYSTEM_DMA_REGION **Region, IN UINT64 ByteC
     UINT64 BlockPageCount = 0;
     PHYSICAL_ADDRESS PhysicalAddress = 0;
     VIRTUAL_ADDRESS VirtualAddress = 0;
-    VOID *RecordObject = NULL_PTR;
     SYSTEM_DMA_REGION *Record = NULL_PTR;
 
     if (NULL_PTR == SystemDmaRegionRangeRegion)
@@ -186,7 +185,7 @@ STATUS API SystemDmaRegionCreate(OUT SYSTEM_DMA_REGION **Region, IN UINT64 ByteC
         PageCount = PageCount + 1;
     }
 
-    Status = SystemSlabAllocate(SystemDmaRegionRecordCache, &RecordObject);
+    Status = SystemSlabAllocate(SystemDmaRegionRecordCache, (VOID **)&Record);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Create: taking a region record failed with status %x", Status);
@@ -236,7 +235,6 @@ STATUS API SystemDmaRegionCreate(OUT SYSTEM_DMA_REGION **Region, IN UINT64 ByteC
         goto Cleanup;
     }
 
-    Record = (SYSTEM_DMA_REGION *)RecordObject;
     Record->VirtualAddress = VirtualAddress;
     Record->PhysicalAddress = PhysicalAddress;
     Record->DeviceAddress = PhysicalAddress;
@@ -258,9 +256,9 @@ Cleanup:
             (VOID) SystemPhysicalMemoryFreePages(&PhysicalAddress);
         }
 
-        if (NULL_PTR != RecordObject)
+        if (NULL_PTR != Record)
         {
-            (VOID) SystemSlabFree(SystemDmaRegionRecordCache, &RecordObject);
+            (VOID) SystemSlabFree(SystemDmaRegionRecordCache, (VOID **)&Record);
         }
     }
 
@@ -475,7 +473,6 @@ STATUS API SystemDmaRegionDestroy(IN OUT SYSTEM_DMA_REGION **Region)
     PHYSICAL_ADDRESS PagePhysicalAddress = 0;
     VIRTUAL_ADDRESS VirtualAddress = 0;
     PHYSICAL_ADDRESS PhysicalAddress = 0;
-    VOID *RecordObject = NULL_PTR;
 
     if (NULL_PTR == SystemDmaRegionRangeRegion)
     {
@@ -583,7 +580,6 @@ STATUS API SystemDmaRegionDestroy(IN OUT SYSTEM_DMA_REGION **Region)
 
     VirtualAddress = Record->VirtualAddress;
     PhysicalAddress = Record->PhysicalAddress;
-    RecordObject = Record;
     *Region = NULL_PTR;
 
     FreeStatus = SystemVirtualRangeFree(SystemDmaRegionRangeRegion, &VirtualAddress);
@@ -600,10 +596,10 @@ STATUS API SystemDmaRegionDestroy(IN OUT SYSTEM_DMA_REGION **Region)
         Status = E_NOT_OK;
     }
 
-    FreeStatus = SystemSlabFree(SystemDmaRegionRecordCache, &RecordObject);
+    FreeStatus = SystemSlabFree(SystemDmaRegionRecordCache, (VOID **)&Record);
     if (E_OK != FreeStatus)
     {
-        LOG_ERROR(u"Destroy: freeing the record %x failed with status %x", (UINT64)RecordObject, FreeStatus);
+        LOG_ERROR(u"Destroy: freeing the region record failed with status %x", FreeStatus);
         Status = E_NOT_OK;
     }
 

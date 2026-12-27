@@ -250,7 +250,6 @@ STATUS API SystemSlabArenaCreate(OUT SYSTEM_SLAB_ARENA **Arena, IN VIRTUAL_ADDRE
 {
     STATUS Status = E_OK;
     SYSTEM_SLAB_ARENA NewArena;
-    VOID *ArenaObject = NULL_PTR;
 
     if (0 == SystemSlabCacheOfCaches.ObjectSize)
     {
@@ -279,15 +278,14 @@ STATUS API SystemSlabArenaCreate(OUT SYSTEM_SLAB_ARENA **Arena, IN VIRTUAL_ADDRE
         goto Cleanup;
     }
 
-    Status = SystemSlabAllocateObject(SystemSlabArenaCache, &ArenaObject);
+    Status = SystemSlabAllocateObject(SystemSlabArenaCache, (VOID **)Arena);
     if (E_OK != Status)
     {
         LOG_ERROR(u"ArenaCreate: allocating the arena record failed with status %x", Status);
         goto Cleanup;
     }
 
-    MemoryCopy(ArenaObject, &NewArena, sizeof(NewArena));
-    *Arena = (SYSTEM_SLAB_ARENA *)ArenaObject;
+    MemoryCopy(*Arena, &NewArena, sizeof(NewArena));
 
 Cleanup:
     return Status;
@@ -299,8 +297,6 @@ STATUS API SystemSlabArenaDestroy(IN OUT SYSTEM_SLAB_ARENA **Arena)
     STATUS SlotFreeStatus = E_OK;
     STATUS TablePageFreeStatus = E_OK;
     SYSTEM_SLAB_CACHE *Cache = NULL_PTR;
-    VOID *CacheObject = NULL_PTR;
-    VOID *ArenaObject = NULL_PTR;
 
     if (NULL_PTR == Arena)
     {
@@ -327,12 +323,11 @@ STATUS API SystemSlabArenaDestroy(IN OUT SYSTEM_SLAB_ARENA **Arena)
         Cache = (*Arena)->Caches;
         (*Arena)->Caches = (*Arena)->Caches->NextInArena;
         Cache->ObjectSize = 0;
-        CacheObject = (VOID *)Cache;
-        Status = SystemSlabFreeObject(&SystemSlabCacheOfCaches, &CacheObject);
+        Status = SystemSlabFreeObject(&SystemSlabCacheOfCaches, (VOID **)&Cache);
     }
     if (E_OK != Status)
     {
-        LOG_ERROR(u"ArenaDestroy: freeing the record of cache %x failed with status %x", (UINT64)Cache, Status);
+        LOG_ERROR(u"ArenaDestroy: freeing a cache record failed with status %x", Status);
         goto Cleanup;
     }
 
@@ -360,15 +355,12 @@ STATUS API SystemSlabArenaDestroy(IN OUT SYSTEM_SLAB_ARENA **Arena)
         goto Cleanup;
     }
 
-    ArenaObject = (VOID *)(*Arena);
-    Status = SystemSlabFreeObject(SystemSlabArenaCache, &ArenaObject);
+    Status = SystemSlabFreeObject(SystemSlabArenaCache, (VOID **)Arena);
     if (E_OK != Status)
     {
         LOG_ERROR(u"ArenaDestroy: freeing the arena record failed with status %x", Status);
         goto Cleanup;
     }
-
-    *Arena = NULL_PTR;
 
 Cleanup:
     return Status;
@@ -384,7 +376,6 @@ STATUS API SystemSlabCacheCreate
 {
     STATUS Status = E_OK;
     UINT64 RoundedSize = 0;
-    VOID *NewRecord = NULL_PTR;
     SYSTEM_SLAB_CACHE *NewCache = NULL_PTR;
 
     if (0 == SystemSlabCacheOfCaches.ObjectSize)
@@ -439,13 +430,12 @@ STATUS API SystemSlabCacheCreate
     }
 
     RoundedSize = (ObjectSize + 0xFULL) & ~0xFULL;
-    Status = SystemSlabAllocateObject(&SystemSlabCacheOfCaches, &NewRecord);
+    Status = SystemSlabAllocateObject(&SystemSlabCacheOfCaches, (VOID **)&NewCache);
     if (E_OK != Status)
     {
         goto Cleanup;
     }
 
-    NewCache = (SYSTEM_SLAB_CACHE *)NewRecord;
     MemoryCopy(NewCache->Tag, Tag, SYSTEM_SLAB_TAG_LENGTH * sizeof(*NewCache->Tag));
     NewCache->Arena = Arena;
     NewCache->ObjectsPerSlab = SYSTEM_MEMORY_PAGE_SIZE / RoundedSize;
@@ -464,7 +454,6 @@ STATUS API SystemSlabCacheDestroy(IN OUT SYSTEM_SLAB_CACHE **Cache)
 {
     STATUS Status = E_OK;
     SYSTEM_SLAB *Slab = NULL_PTR;
-    VOID *Record = NULL_PTR;
     UINT64 OldSize = 0;
     SYSTEM_SLAB_CACHE **Link = NULL_PTR;
 
@@ -562,23 +551,16 @@ STATUS API SystemSlabCacheDestroy(IN OUT SYSTEM_SLAB_CACHE **Cache)
     *Link = (*Cache)->NextInArena;
     OldSize = (*Cache)->ObjectSize;
     (*Cache)->ObjectSize = 0;
-    Record = *Cache;
-    Status = SystemSlabFreeObject(&SystemSlabCacheOfCaches, &Record);
+    Status = SystemSlabFreeObject(&SystemSlabCacheOfCaches, (VOID **)Cache);
     if (E_OK != Status)
     {
-        if (NULL_PTR != Record)
+        if (NULL_PTR != *Cache)
         {
             *Link = *Cache;
             (*Cache)->ObjectSize = OldSize;
         }
-        else
-        {
-            *Cache = NULL_PTR;
-        }
         goto Cleanup;
     }
-
-    *Cache = NULL_PTR;
 
 Cleanup:
     return Status;
