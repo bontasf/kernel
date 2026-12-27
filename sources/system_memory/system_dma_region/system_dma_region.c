@@ -44,14 +44,14 @@
  *  TYPES
  **************************************************************************************************/
 
-struct _SYSTEM_DMA_REGION
+typedef struct _SYSTEM_DMA_REGION
 {
     VIRTUAL_ADDRESS VirtualAddress;
     PHYSICAL_ADDRESS PhysicalAddress;
     UINT64 DeviceAddress;
     UINT64 PageCount;
     UINT64 ReservedByteCount;
-};
+} SYSTEM_DMA_REGION;
 
 /***************************************************************************************************
  *  LOCAL VARIABLES

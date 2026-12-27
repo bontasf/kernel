@@ -71,4 +71,12 @@ STATUS API SystemVirtualRangeFindContaining
     OUT UINT64 *PageCount
 );
 
+STATUS API SystemVirtualRangeFindNextLive
+(
+    IN SYSTEM_VIRTUAL_RANGE_REGION *Region,
+    IN VIRTUAL_ADDRESS PreviousAddress,
+    OUT VIRTUAL_ADDRESS *Address,
+    OUT UINT64 *PageCount
+);
+
 #endif /* _SYSTEM_VIRTUAL_RANGE_H_ */

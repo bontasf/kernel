@@ -578,6 +578,75 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemVirtualRangeFindNextLive
+(
+    IN SYSTEM_VIRTUAL_RANGE_REGION *Region,
+    IN VIRTUAL_ADDRESS PreviousAddress,
+    OUT VIRTUAL_ADDRESS *Address,
+    OUT UINT64 *PageCount
+)
+{
+    STATUS Status = E_OK;
+    SYSTEM_VIRTUAL_RANGE *CurrentRange = NULL_PTR;
+    SYSTEM_VIRTUAL_RANGE *FoundRange = NULL_PTR;
+
+    Status = SystemVirtualRangeCheckRegion(u"FindNextLive", Region);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Address)
+    {
+        LOG_ERROR(u"FindNextLive: address output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *Address)
+    {
+        LOG_ERROR(u"FindNextLive: address output is not 0 on entry: %x", *Address);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PageCount)
+    {
+        LOG_ERROR(u"FindNextLive: page count output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *PageCount)
+    {
+        LOG_ERROR(u"FindNextLive: page count output is not 0 on entry: %u", *PageCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    CurrentRange = Region->Ranges;
+    while ((NULL_PTR != CurrentRange) && (NULL_PTR == FoundRange))
+    {
+        if ((TRUE == CurrentRange->IsLive) && ((CurrentRange->Address + (SYSTEM_VIRTUAL_RANGE_GUARD_PAGE_COUNT * SYSTEM_MEMORY_PAGE_SIZE)) > PreviousAddress))
+        {
+            FoundRange = CurrentRange;
+        }
+        CurrentRange = CurrentRange->Next;
+    }
+
+    if (NULL_PTR == FoundRange)
+    {
+        Status = E_NOT_FOUND;
+        goto Cleanup;
+    }
+
+    *Address = FoundRange->Address + (SYSTEM_VIRTUAL_RANGE_GUARD_PAGE_COUNT * SYSTEM_MEMORY_PAGE_SIZE);
+    *PageCount = FoundRange->PageCount - SYSTEM_VIRTUAL_RANGE_GUARD_PAGE_COUNT;
+
+Cleanup:
+    return Status;
+}
+
 /***************************************************************************************************
  *  LOCAL FUNCTIONS
  **************************************************************************************************/

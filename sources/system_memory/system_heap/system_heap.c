@@ -23,6 +23,7 @@
 
 #include "system_heap.h"
 
+#include "utils.h"
 #include "system_memory_types.h"
 #include "system_slab.h"
 #include "system_log.h"
@@ -44,12 +45,19 @@
 #define SYSTEM_HEAP_REGION_SIZE     (1ULL << 39)
 
 /***************************************************************************************************
- *  LOCAL VARIABLES
+ *  TYPES
  **************************************************************************************************/
 
-static SYSTEM_SLAB_ARENA *SystemHeapArena = NULL_PTR;
+typedef struct _SYSTEM_HEAP
+{
+    SYSTEM_SLAB_ARENA *Arena;
+    SYSTEM_VIRTUAL_RANGE_REGION *Region;
+    SYSTEM_SLAB_CACHE *Caches[SYSTEM_HEAP_SIZE_CLASS_COUNT];
+} SYSTEM_HEAP;
 
-static SYSTEM_SLAB_CACHE *SystemHeapCaches[SYSTEM_HEAP_SIZE_CLASS_COUNT];
+/***************************************************************************************************
+ *  LOCAL VARIABLES
+ **************************************************************************************************/
 
 static CONST CHAR16 *CONST SystemHeapClassTags[SYSTEM_HEAP_SIZE_CLASS_COUNT] =
 {
@@ -61,21 +69,25 @@ static CONST UINT32 SystemHeapClassSizes[SYSTEM_HEAP_SIZE_CLASS_COUNT] =
     16, 32, 64, 128, 256, 512, 1024, 2048
 };
 
-static SYSTEM_VIRTUAL_RANGE_REGION *SystemHeapRegion = NULL_PTR;
-
 static SYSTEM_VIRTUAL_MEMORY_SPACE *SystemHeapKernelSpace = NULL_PTR;
+
+static SYSTEM_SLAB_CACHE *SystemHeapRecordCache = NULL_PTR;
+
+static SYSTEM_HEAP *SystemHeapKernelHeap = NULL_PTR;
 
 /***************************************************************************************************
  *  LOCAL FUNCTION DECLARATIONS
  **************************************************************************************************/
 
-static STATUS API SystemHeapAllocateSmall(OUT VOID **Buffer, IN UINT64 Size);
+static STATUS API SystemHeapCheckHeap(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_HEAP *Heap);
 
-static STATUS API SystemHeapAllocateLarge(OUT VOID **Buffer, IN UINT64 Size);
+static STATUS API SystemHeapAllocateSmall(IN SYSTEM_HEAP *Heap, OUT VOID **Buffer, IN UINT64 Size);
 
-static STATUS API SystemHeapFreeSmall(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID **Buffer);
+static STATUS API SystemHeapAllocateLarge(IN SYSTEM_HEAP *Heap, OUT VOID **Buffer, IN UINT64 Size);
 
-static STATUS API SystemHeapFreeLarge(IN OUT VOID **Buffer);
+static STATUS API SystemHeapFreeSmall(IN SYSTEM_HEAP *Heap, IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID **Buffer);
+
+static STATUS API SystemHeapFreeLarge(IN SYSTEM_HEAP *Heap, IN OUT VOID **Buffer);
 
 static STATUS API SystemHeapReleasePages(IN VIRTUAL_ADDRESS Address, IN UINT64 PageCount);
 
@@ -86,11 +98,11 @@ static STATUS API SystemHeapReleasePages(IN VIRTUAL_ADDRESS Address, IN UINT64 P
 STATUS API SystemHeapInit(VOID)
 {
     STATUS Status = E_OK;
-    SYSTEM_SLAB_ARENA *Arena = NULL_PTR;
-    UINT64 CacheFailedIndex = 0;
     BOOLEAN IsUndoNeeded = FALSE;
+    SYSTEM_SLAB_ARENA *Arena = NULL_PTR;
+    SYSTEM_VIRTUAL_RANGE_REGION *NewRegion = NULL_PTR;
 
-    if (NULL_PTR != SystemHeapCaches[0])
+    if (NULL_PTR != SystemHeapRecordCache)
     {
         LOG_ERROR(u"Init: already initialized");
         Status = E_NOT_SUPPORTED;
@@ -98,31 +110,12 @@ STATUS API SystemHeapInit(VOID)
     }
 
     IsUndoNeeded = TRUE;
-
     Status = SystemSlabGetKernelArena(&Arena);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Init: getting the kernel arena failed with status %x", Status);
         goto Cleanup;
     }
-
-    for (UINT64 CacheIndex = 0; CacheIndex < SYSTEM_HEAP_SIZE_CLASS_COUNT; CacheIndex ++)
-    {
-        Status = SystemSlabCacheCreate
-        (
-            &SystemHeapCaches[CacheIndex],
-            Arena,
-            SystemHeapClassTags[CacheIndex],
-            SystemHeapClassSizes[CacheIndex]
-        );
-        if (E_OK != Status)
-        {
-            LOG_ERROR(u"Init: creating cache %s of %u bytes failed with status %x", SystemHeapClassTags[CacheIndex], (UINT64)SystemHeapClassSizes[CacheIndex], Status);
-            CacheFailedIndex = CacheIndex;
-            goto Cleanup;
-        }
-    }
-    CacheFailedIndex = SYSTEM_HEAP_SIZE_CLASS_COUNT;
 
     Status = SystemVirtualMemoryGetKernelSpace(&SystemHeapKernelSpace);
     if (E_OK != Status)
@@ -131,26 +124,47 @@ STATUS API SystemHeapInit(VOID)
         goto Cleanup;
     }
 
-    Status = SystemVirtualRangeRegionCreate(&SystemHeapRegion, SYSTEM_HEAP_REGION_BASE, SYSTEM_HEAP_REGION_SIZE / SYSTEM_MEMORY_PAGE_SIZE);
+    Status = SystemSlabCacheCreate(&SystemHeapRecordCache, Arena, u"HEAP", sizeof(SYSTEM_HEAP));
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Init: creating the heap record cache failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualRangeRegionCreate(&NewRegion, SYSTEM_HEAP_REGION_BASE, SYSTEM_HEAP_REGION_SIZE / SYSTEM_MEMORY_PAGE_SIZE);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Init: creating the heap region failed with status %x", Status);
         goto Cleanup;
     }
 
-    SystemHeapArena = Arena;
+    Status = SystemHeapCreate(&SystemHeapKernelHeap, Arena, NewRegion);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Init: creating the kernel heap failed with status %x", Status);
+        goto Cleanup;
+    }
 
 Cleanup:
     if ((E_OK != Status) && (TRUE == IsUndoNeeded))
     {
-        for (UINT64 CacheIndex = 0; CacheIndex < CacheFailedIndex; CacheIndex ++)
+        SystemHeapKernelHeap = NULL_PTR;
+
+        if (NULL_PTR != NewRegion)
         {
-            (VOID) SystemSlabCacheDestroy(&SystemHeapCaches[CacheIndex]);
-            SystemHeapCaches[CacheIndex] = NULL_PTR;
+            (VOID) SystemVirtualRangeRegionDestroy(&NewRegion);
+            NewRegion = NULL_PTR;
         }
+
+        if (NULL_PTR != SystemHeapRecordCache)
+        {
+            (VOID) SystemSlabCacheDestroy(&SystemHeapRecordCache);
+            SystemHeapRecordCache = NULL_PTR;
+        }
+
         SystemHeapKernelSpace = NULL_PTR;
-        SystemHeapRegion = NULL_PTR;
     }
+
     return Status;
 }
 
@@ -158,7 +172,7 @@ STATUS API SystemHeapAllocate(OUT VOID **Buffer, IN UINT64 Size)
 {
     STATUS Status = E_OK;
 
-    if (NULL_PTR == SystemHeapRegion)
+    if (NULL_PTR == SystemHeapKernelHeap)
     {
         LOG_ERROR(u"Allocate: not initialized");
         Status = E_NOT_SUPPORTED;
@@ -186,14 +200,7 @@ STATUS API SystemHeapAllocate(OUT VOID **Buffer, IN UINT64 Size)
         goto Cleanup;
     }
 
-    if (Size <= SYSTEM_HEAP_LARGEST_SMALL_SIZE)
-    {
-        Status = SystemHeapAllocateSmall(Buffer, Size);
-    }
-    else
-    {
-        Status = SystemHeapAllocateLarge(Buffer, Size);
-    }
+    Status = SystemHeapAllocateFrom(SystemHeapKernelHeap, Buffer, Size);
 
 Cleanup:
     return Status;
@@ -202,9 +209,8 @@ Cleanup:
 STATUS API SystemHeapFree(IN OUT VOID **Buffer)
 {
     STATUS Status = E_OK;
-    SYSTEM_SLAB_CACHE *Cache = NULL_PTR;
 
-    if (NULL_PTR == SystemHeapRegion)
+    if (NULL_PTR == SystemHeapKernelHeap)
     {
         LOG_ERROR(u"Free: not initialized");
         Status = E_NOT_SUPPORTED;
@@ -225,14 +231,253 @@ STATUS API SystemHeapFree(IN OUT VOID **Buffer)
         goto Cleanup;
     }
 
-    Status = SystemSlabFindCache(SystemHeapArena, *Buffer, &Cache);
+    Status = SystemHeapFreeTo(SystemHeapKernelHeap, Buffer);
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemHeapCreate(OUT SYSTEM_HEAP **Heap, IN SYSTEM_SLAB_ARENA *Arena, IN SYSTEM_VIRTUAL_RANGE_REGION *Region)
+{
+    STATUS Status = E_OK;
+    SYSTEM_HEAP *NewHeap = NULL_PTR;
+    VOID *NewHeapObject = NULL_PTR;
+    UINT64 LiveAddress = 0;
+    UINT64 LivePageCount = 0;
+    UINT64 CacheFailedIndex = 0;
+    BOOLEAN IsUndoNeeded = FALSE;
+
+    if (NULL_PTR == SystemHeapRecordCache)
+    {
+        LOG_ERROR(u"Create: not initialized");
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"Create: heap output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Heap)
+    {
+        LOG_ERROR(u"Create: heap output is not NULL on entry: %x", (UINT64)*Heap);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualRangeFindNextLive(Region, 0, &LiveAddress, &LivePageCount);
+    if (E_OK == Status)
+    {
+        LOG_ERROR(u"Create: region %x is already in use at %x", (UINT64)Region, LiveAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+    if (E_NOT_FOUND != Status)
+    {
+        LOG_ERROR(u"Create: looking for ranges in region %x failed with status %x", (UINT64)Region, Status);
+        goto Cleanup;
+    }
+
+    IsUndoNeeded = TRUE;
+    Status = SystemSlabAllocate(SystemHeapRecordCache, &NewHeapObject);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Create: allocating the heap record failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    NewHeap = (SYSTEM_HEAP *)NewHeapObject;
+    MemorySet(NewHeap, 0, sizeof(*NewHeap));
+    NewHeap->Arena = Arena;
+    NewHeap->Region = Region;
+
+    for (UINT64 CacheIndex = 0; CacheIndex < SYSTEM_HEAP_SIZE_CLASS_COUNT; CacheIndex ++)
+    {
+        Status = SystemSlabCacheCreate
+        (
+            &NewHeap->Caches[CacheIndex],
+            Arena,
+            SystemHeapClassTags[CacheIndex],
+            SystemHeapClassSizes[CacheIndex]
+        );
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Create: creating cache %s of %u bytes failed with status %x", SystemHeapClassTags[CacheIndex], (UINT64)SystemHeapClassSizes[CacheIndex], Status);
+            CacheFailedIndex = CacheIndex;
+            goto Cleanup;
+        }
+    }
+
+    *Heap = NewHeap;
+
+Cleanup:
+    if ((E_OK != Status) && (TRUE == IsUndoNeeded))
+    {
+        for (UINT64 CacheIndex = 0; CacheIndex < CacheFailedIndex; CacheIndex ++)
+        {
+            (VOID) SystemSlabCacheDestroy(&NewHeap->Caches[CacheIndex]);
+        }
+        if (NULL_PTR != NewHeapObject)
+        {
+            (VOID) SystemSlabFree(SystemHeapRecordCache, &NewHeapObject);
+        }
+    }
+
+    return Status;
+}
+
+STATUS API SystemHeapDestroy(IN OUT SYSTEM_HEAP **Heap)
+{
+    STATUS Status = E_OK;
+    STATUS BufferStatus = E_OK;
+    STATUS FindStatus = E_OK;
+    VIRTUAL_ADDRESS PreviousAddress = 0;
+    VIRTUAL_ADDRESS Address = 0;
+    UINT64 PageCount = 0;
+    VOID *HeapObject = NULL_PTR;
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"Destroy: heap pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemHeapCheckHeap(u"Destroy", *Heap);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (SystemHeapKernelHeap == *Heap)
+    {
+        LOG_ERROR(u"Destroy: the kernel's heap is never destroyed");
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    FindStatus = SystemVirtualRangeFindNextLive((*Heap)->Region, 0, &Address, &PageCount);
+    while (E_OK == FindStatus)
+    {
+        PreviousAddress = Address;
+        BufferStatus = SystemHeapReleasePages(Address, PageCount);
+        if (E_OK == BufferStatus)
+        {
+            BufferStatus = SystemVirtualRangeFree((*Heap)->Region, &Address);
+        }
+
+        if (E_OK != BufferStatus)
+        {
+            LOG_ERROR(u"Destroy: buffer %x of %u pages could not be taken apart, status %x", PreviousAddress, PageCount, BufferStatus);
+            Status = E_NOT_OK;
+        }
+
+        Address = 0;
+        PageCount = 0;
+        FindStatus = SystemVirtualRangeFindNextLive((*Heap)->Region, PreviousAddress, &Address, &PageCount);
+    }
+
+    if ((E_OK != Status) || (E_NOT_FOUND != FindStatus))
+    {
+        LOG_ERROR(u"Destroy: heap %x still holds buffers, it stays", (UINT64)*Heap);
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    HeapObject = (VOID *)(*Heap);
+    Status = SystemSlabFree(SystemHeapRecordCache, &HeapObject);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Destroy: freeing the heap record failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    *Heap = NULL_PTR;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemHeapAllocateFrom(IN SYSTEM_HEAP *Heap, OUT VOID **Buffer, IN UINT64 Size)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemHeapCheckHeap(u"AllocateFrom", Heap);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Buffer)
+    {
+        LOG_ERROR(u"AllocateFrom: buffer output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Buffer)
+    {
+        LOG_ERROR(u"AllocateFrom: buffer output is not NULL on entry: %x", (UINT64)*Buffer);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == Size)
+    {
+        LOG_ERROR(u"AllocateFrom: size is 0");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (Size <= SYSTEM_HEAP_LARGEST_SMALL_SIZE)
+    {
+        Status = SystemHeapAllocateSmall(Heap, Buffer, Size);
+    }
+    else
+    {
+        Status = SystemHeapAllocateLarge(Heap, Buffer, Size);
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemHeapFreeTo(IN SYSTEM_HEAP *Heap, IN OUT VOID **Buffer)
+{
+    STATUS Status = E_OK;
+    SYSTEM_SLAB_CACHE *Cache = NULL_PTR;
+
+    Status = SystemHeapCheckHeap(u"FreeTo", Heap);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Buffer)
+    {
+        LOG_ERROR(u"FreeTo: buffer pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == *Buffer)
+    {
+        LOG_ERROR(u"FreeTo: buffer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabFindCache(Heap->Arena, *Buffer, &Cache);
     if (E_NOT_FOUND == Status)
     {
-        Status = SystemHeapFreeLarge(Buffer);
+        Status = SystemHeapFreeLarge(Heap, Buffer);
     }
     else if (E_OK == Status)
     {
-        Status = SystemHeapFreeSmall(Cache, Buffer);
+        Status = SystemHeapFreeSmall(Heap, Cache, Buffer);
     }
 
 Cleanup:
@@ -243,11 +488,54 @@ Cleanup:
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
 
-static STATUS API SystemHeapAllocateSmall(OUT VOID **Buffer, IN UINT64 Size)
+static STATUS API SystemHeapCheckHeap(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_HEAP *Heap)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CheckHeap: function name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == SystemHeapRecordCache)
+    {
+        LOG_ERROR(u"%s: not initialized", FunctionName);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"%s: heap is NULL", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabCheckObject(SystemHeapRecordCache, Heap);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"%s: %x is not a live heap", FunctionName, (UINT64)Heap);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemHeapAllocateSmall(IN SYSTEM_HEAP *Heap, OUT VOID **Buffer, IN UINT64 Size)
 {
     STATUS Status = E_OK;
     BOOLEAN FoundHeapCache = FALSE;
     UINT64 CacheClass = 0;
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"AllocateSmall: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     if (NULL_PTR == Buffer)
     {
@@ -272,19 +560,26 @@ static STATUS API SystemHeapAllocateSmall(OUT VOID **Buffer, IN UINT64 Size)
         }
     }
 
-    Status = SystemSlabAllocate(SystemHeapCaches[CacheClass], Buffer);
+    Status = SystemSlabAllocate(Heap->Caches[CacheClass], Buffer);
 
 Cleanup:
     return Status;
 }
 
-static STATUS API SystemHeapAllocateLarge(OUT VOID **Buffer, IN UINT64 Size)
+static STATUS API SystemHeapAllocateLarge(IN SYSTEM_HEAP *Heap, OUT VOID **Buffer, IN UINT64 Size)
 {
     STATUS Status = E_OK;
     UINT64 PageCount = 0;
     UINT64 MappedPages = 0;
     PHYSICAL_ADDRESS PagePhysicalAddress = 0;
     VIRTUAL_ADDRESS ResultAddress = 0;
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"AllocateLarge: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     if (NULL_PTR == Buffer)
     {
@@ -306,7 +601,7 @@ static STATUS API SystemHeapAllocateLarge(OUT VOID **Buffer, IN UINT64 Size)
         PageCount = PageCount + 1;
     }
 
-    Status = SystemVirtualRangeAllocate(SystemHeapRegion, &ResultAddress, PageCount);
+    Status = SystemVirtualRangeAllocate(Heap->Region, &ResultAddress, PageCount);
     if (E_OK != Status)
     {
         LOG_ERROR(u"AllocateLarge: no range of %u pages for %u bytes, status %x", PageCount, Size, Status);
@@ -344,7 +639,7 @@ static STATUS API SystemHeapAllocateLarge(OUT VOID **Buffer, IN UINT64 Size)
         LOG_ERROR(u"AllocateLarge: %u bytes: page %u of %u failed with status %x, undoing", Size, MappedPages, PageCount, Status);
         if ((0 == MappedPages) || (E_OK == SystemHeapReleasePages(ResultAddress, MappedPages)))
         {
-            (VOID) SystemVirtualRangeFree(SystemHeapRegion, &ResultAddress);
+            (VOID) SystemVirtualRangeFree(Heap->Region, &ResultAddress);
         }
         goto Cleanup;
     }
@@ -355,10 +650,17 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemHeapFreeSmall(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID **Buffer)
+static STATUS API SystemHeapFreeSmall(IN SYSTEM_HEAP *Heap, IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID **Buffer)
 {
     STATUS Status = E_OK;
     BOOLEAN FoundHeapCache = FALSE;
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"FreeSmall: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     if (NULL_PTR == Cache)
     {
@@ -376,7 +678,7 @@ static STATUS API SystemHeapFreeSmall(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID *
 
     for (UINT64 CacheIndex = 0; (CacheIndex < SYSTEM_HEAP_SIZE_CLASS_COUNT) && (FALSE == FoundHeapCache); CacheIndex ++)
     {
-        if (Cache == SystemHeapCaches[CacheIndex])
+        if (Cache == Heap->Caches[CacheIndex])
         {
             FoundHeapCache = TRUE;
         }
@@ -395,12 +697,19 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemHeapFreeLarge(IN OUT VOID **Buffer)
+static STATUS API SystemHeapFreeLarge(IN SYSTEM_HEAP *Heap, IN OUT VOID **Buffer)
 {
     STATUS Status = E_OK;
     VIRTUAL_ADDRESS Address = 0;
     VIRTUAL_ADDRESS PageAddress = 0;
     UINT64 PageCount = 0;
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"FreeLarge: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     if ((NULL_PTR == Buffer) || (NULL_PTR == *Buffer))
     {
@@ -410,7 +719,7 @@ static STATUS API SystemHeapFreeLarge(IN OUT VOID **Buffer)
     }
 
     Address = (VIRTUAL_ADDRESS)*Buffer;
-    Status = SystemVirtualRangeGetPageCount(SystemHeapRegion, Address, &PageCount);
+    Status = SystemVirtualRangeGetPageCount(Heap->Region, Address, &PageCount);
     if (E_NOT_FOUND == Status)
     {
         LOG_ERROR(u"FreeLarge: %x is not a heap buffer", Address);
@@ -441,7 +750,7 @@ static STATUS API SystemHeapFreeLarge(IN OUT VOID **Buffer)
         goto Cleanup;
     }
 
-    Status = SystemVirtualRangeFree(SystemHeapRegion, &Address);
+    Status = SystemVirtualRangeFree(Heap->Region, &Address);
     if (E_OK != Status)
     {
         LOG_ERROR(u"FreeLarge: giving back the range of buffer %x failed with status %x", (UINT64)*Buffer, Status);
@@ -480,7 +789,11 @@ static STATUS API SystemHeapReleasePages(IN VIRTUAL_ADDRESS Address, IN UINT64 P
         PageAddress = Address + (PageIndex * SYSTEM_MEMORY_PAGE_SIZE);
         PagePhysicalAddress = 0;
         PageStatus = SystemVirtualMemoryQuery(SystemHeapKernelSpace, PageAddress, &PagePhysicalAddress, NULL_PTR, NULL_PTR);
-        if (E_OK != PageStatus)
+        if (E_NOT_FOUND == PageStatus)
+        {
+            LOG_WARNING(u"ReleasePages: page %x is already gone", PageAddress);
+        }
+        else if (E_OK != PageStatus)
         {
             LOG_ERROR(u"ReleasePages: page %x: reading its frame failed with status %x", PageAddress, PageStatus);
             Status = E_NOT_OK;
