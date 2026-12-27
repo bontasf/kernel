@@ -35,6 +35,7 @@
 
 /* The sizes, bits and the longest tick (100 nanoseconds) come from the HPET specification 1.0a */
 #define HPET_REGISTER_BYTE_COUNT                (1024)
+#define HPET_TIMER_REGISTERS_OFFSET             (0x100)
 #define HPET_LONGEST_TICK_FEMTOSECONDS          (100000000)
 #define HPET_CAPABILITY_COUNTER_IS_64_BIT       (1U << 13)
 #define HPET_CONFIGURATION_ENABLE               (1U << 0)
@@ -46,6 +47,17 @@
  *  TYPES
  **************************************************************************************************/
 
+typedef struct _HPET_TIMER_REGISTERS
+{
+    UINT32 Configuration;
+    UINT32 InterruptRouteCapabilities;
+    UINT32 ComparatorLow;
+    UINT32 ComparatorHigh;
+    UINT32 InterruptMessageData;
+    UINT32 InterruptMessageAddress;
+    UINT32 Reserved[2];
+} HPET_TIMER_REGISTERS;
+
 /* Every register is read and written as 32 bits, a 64-bit read may arrive in two halves */
 typedef struct _HPET_REGISTERS
 {
@@ -53,9 +65,15 @@ typedef struct _HPET_REGISTERS
     UINT32 TickFemtoseconds;
     UINT32 Reserved0[2];
     UINT32 Configuration;
-    UINT32 Reserved1[55];
+    UINT32 Reserved1[3];
+    UINT32 InterruptStatus;
+    UINT32 Reserved2[51];
     UINT32 CounterLow;
     UINT32 CounterHigh;
+    UINT32 Reserved3[2];
+
+    /* As many as fit, bits 8 to 12 of Capabilities hold the index of the last one that exists */
+    HPET_TIMER_REGISTERS Timers[(HPET_REGISTER_BYTE_COUNT - HPET_TIMER_REGISTERS_OFFSET) / sizeof(HPET_TIMER_REGISTERS)];
 } HPET_REGISTERS;
 
 /***************************************************************************************************
