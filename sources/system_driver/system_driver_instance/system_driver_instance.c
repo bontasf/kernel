@@ -1,0 +1,676 @@
+/*
+ * Copyright (C) 2026 Sebastiano-Florin Bonta
+ *
+ * This file is part of BontaOS.
+ *
+ * BontaOS is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * BontaOS is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
+
+#include "system_driver_instance.h"
+
+#include "status.h"
+#include "mass_storage/block_device.h"
+#include "utils.h"
+#include "system_memory_types.h"
+#include "system_slab.h"
+#include "system_virtual_range.h"
+#include "system_log.h"
+#include "system_driver_registry.h"
+
+/***************************************************************************************************
+ *  DEFINES
+ **************************************************************************************************/
+
+#define MODULE_TAG u"SYSTEM_DRIVER_INSTANCE"
+
+/* Root entries 384 to 447 of the address space, one window of 512 GiB each */
+#define SYSTEM_DRIVER_INSTANCE_WINDOW_BASE          (0xFFFFC00000000000ULL)
+#define SYSTEM_DRIVER_INSTANCE_WINDOW_SIZE          (1ULL << 39)
+#define SYSTEM_DRIVER_INSTANCE_WINDOW_COUNT         (64ULL)
+
+/* A window's quarters: slab arena, large heap buffers, stacks, DMA memory */
+#define SYSTEM_DRIVER_INSTANCE_WINDOW_QUARTER_SIZE  (SYSTEM_DRIVER_INSTANCE_WINDOW_SIZE / 4ULL)
+
+/***************************************************************************************************
+ *  TYPES
+ **************************************************************************************************/
+
+typedef union _SYSTEM_DRIVER_INSTANCE_DESCRIPTOR
+{
+    DRIVER_HEADER Header;
+    BLOCK_DEVICE BlockDevice;
+} SYSTEM_DRIVER_INSTANCE_DESCRIPTOR;
+
+typedef struct _SYSTEM_DRIVER_INSTANCE
+{
+    SYSTEM_DRIVER_INSTANCE *Next;
+    DRIVER_CONTEXT Context;
+    SYSTEM_DRIVER_INSTANCE_DESCRIPTOR Descriptor;
+    VOID *Self;
+    SYSTEM_DRIVER_VERB ActiveVerb;
+    BOOLEAN IsEnding;
+    UINT64 WindowIndex;
+    SYSTEM_SLAB_ARENA *Arena;
+    SYSTEM_VIRTUAL_RANGE_REGION *HeapRegion;
+    SYSTEM_HEAP *Heap;
+} SYSTEM_DRIVER_INSTANCE;
+
+/***************************************************************************************************
+ *  LOCAL VARIABLES
+ **************************************************************************************************/
+
+static SYSTEM_SLAB_CACHE *SystemDriverInstanceRecordCache = NULL_PTR;
+
+static SYSTEM_DRIVER_INSTANCE *SystemDriverInstances = NULL_PTR;
+
+/* One bit per window, set while an instance has it */
+static UINT64 SystemDriverInstanceUsedWindows = 0;
+
+static UINT64 SystemDriverInstanceLastContext = 0;
+
+/***************************************************************************************************
+ *  LOCAL FUNCTION DECLARATIONS
+ **************************************************************************************************/
+
+static STATUS API SystemDriverInstanceCheckInstance(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_DRIVER_INSTANCE *Instance);
+
+static STATUS API SystemDriverInstanceTakeWindow(OUT UINT64 *WindowIndex);
+
+static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instance);
+
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
+
+STATUS API SystemDriverInstanceInit(VOID)
+{
+    STATUS Status = E_OK;
+    SYSTEM_SLAB_ARENA *KernelArena = NULL_PTR;
+
+    if (NULL_PTR != SystemDriverInstanceRecordCache)
+    {
+        LOG_ERROR(u"Init: already initialized");
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabGetKernelArena(&KernelArena);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Init: getting the kernel arena failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = SystemSlabCacheCreate(&SystemDriverInstanceRecordCache, KernelArena, u"DRVI", sizeof(SYSTEM_DRIVER_INSTANCE));
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Init: creating the instance record cache failed with status %x", Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN CONST DRIVER_HEADER *Driver)
+{
+    STATUS Status = E_OK;
+    BOOLEAN NeedsReclaim = FALSE;
+    UINT64 WindowIndex = 0;
+    VIRTUAL_ADDRESS WindowAddress = 0;
+    VOID *NewInstanceObject = NULL_PTR;
+    SYSTEM_DRIVER_INSTANCE *NewInstance = NULL_PTR;
+
+    if (NULL_PTR == SystemDriverInstanceRecordCache)
+    {
+        LOG_ERROR(u"Create: not initialized");
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"Create: instance output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Instance)
+    {
+        LOG_ERROR(u"Create: instance output is not NULL on entry: %x", (UINT64)*Instance);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheck(Driver);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (Driver->StructSize > sizeof(SYSTEM_DRIVER_INSTANCE_DESCRIPTOR))
+    {
+        LOG_ERROR(u"Create: a descriptor of %u bytes does not fit the record's %u", (UINT64)Driver->StructSize, (UINT64)sizeof(SYSTEM_DRIVER_INSTANCE_DESCRIPTOR));
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabAllocate(SystemDriverInstanceRecordCache, &NewInstanceObject);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Create: allocating the instance record failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceTakeWindow(&WindowIndex);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Create: no window for a new instance, status %x", Status);
+        (VOID) SystemSlabFree(SystemDriverInstanceRecordCache, &NewInstanceObject);
+        goto Cleanup;
+    }
+
+    NeedsReclaim = TRUE;
+
+    NewInstance = (SYSTEM_DRIVER_INSTANCE *)NewInstanceObject;
+    MemorySet(NewInstance, 0, sizeof(*NewInstance));
+    MemoryCopy(Driver, &NewInstance->Descriptor, Driver->StructSize);
+    SystemDriverInstanceLastContext = SystemDriverInstanceLastContext + 1;
+    NewInstance->Context.Value = SystemDriverInstanceLastContext;
+    NewInstance->WindowIndex = WindowIndex;
+    NewInstance->Next = SystemDriverInstances;
+    SystemDriverInstances = NewInstance;
+
+    WindowAddress = SYSTEM_DRIVER_INSTANCE_WINDOW_BASE + (WindowIndex * SYSTEM_DRIVER_INSTANCE_WINDOW_SIZE);
+
+    Status = SystemSlabArenaCreate
+    (
+        &NewInstance->Arena,
+        WindowAddress,
+        SYSTEM_DRIVER_INSTANCE_WINDOW_QUARTER_SIZE / SYSTEM_MEMORY_PAGE_SIZE
+    );
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Create: creating the arena of window %u failed with status %x", WindowIndex, Status);
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualRangeRegionCreate
+    (
+        &NewInstance->HeapRegion,
+        WindowAddress + SYSTEM_DRIVER_INSTANCE_WINDOW_QUARTER_SIZE,
+        SYSTEM_DRIVER_INSTANCE_WINDOW_QUARTER_SIZE / SYSTEM_MEMORY_PAGE_SIZE
+    );
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Create: creating the heap region of window %u failed with status %x", WindowIndex, Status);
+        goto Cleanup;
+    }
+
+    Status = SystemHeapCreate
+    (
+        &NewInstance->Heap,
+        NewInstance->Arena,
+        NewInstance->HeapRegion
+    );
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Create: creating the heap of window %u failed with status %x", WindowIndex, Status);
+        goto Cleanup;
+    }
+
+    *Instance = NewInstance;
+
+Cleanup:
+
+    if ((E_OK != Status) && (TRUE == NeedsReclaim))
+    {
+        (VOID) SystemDriverInstanceReclaim(NewInstance);
+    }
+
+    return Status;
+}
+
+STATUS API SystemDriverInstancePrepare(IN SYSTEM_DRIVER_INSTANCE *Instance, IN CONST DRIVER_CONFIGURATION *Configuration)
+{
+    STATUS Status = E_OK;
+    VOID *Self = NULL_PTR;
+    VOID *NewSelf = NULL_PTR;
+    CONST DRIVER_HEADER *Driver = NULL_PTR;
+    VIRTUAL_ADDRESS NewSelfAddress = 0;
+    VIRTUAL_ADDRESS WindowAddress = 0;
+
+    Status = SystemDriverInstanceCheckInstance(u"Prepare", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Configuration)
+    {
+        LOG_ERROR(u"Prepare: configuration is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Instance->Self)
+    {
+        LOG_ERROR(u"Prepare: instance %x is already prepared", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceEnter(Instance, SystemDriverVerbPrepare, &Self, &Driver);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = Driver->Prepare(&NewSelf, Configuration);
+    (VOID) SystemDriverInstanceLeave(Instance);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Prepare: the driver of instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+    NewSelfAddress = (VIRTUAL_ADDRESS)NewSelf;
+    WindowAddress = SYSTEM_DRIVER_INSTANCE_WINDOW_BASE + (Instance->WindowIndex * SYSTEM_DRIVER_INSTANCE_WINDOW_SIZE);
+    if ((NewSelfAddress < WindowAddress) || (NewSelfAddress >= WindowAddress + SYSTEM_DRIVER_INSTANCE_WINDOW_SIZE))
+    {
+        LOG_ERROR(u"Prepare: the driver of instance %x returned Self %x, outside its window", (UINT64)Instance, NewSelfAddress);
+        Status = E_DRIVER_FAULT;
+        goto Cleanup;
+    }
+
+    Instance->Self = NewSelf;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceEnter
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    IN SYSTEM_DRIVER_VERB Verb,
+    OUT VOID **Self,
+    OUT CONST DRIVER_HEADER **Driver
+)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemDriverInstanceCheckInstance(u"Enter", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if ((SystemDriverVerbNone == Verb) || (Verb >= SystemDriverVerbCount))
+    {
+        LOG_ERROR(u"Enter: %u is not a verb", (UINT64)Verb);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((NULL_PTR == Self) || (NULL_PTR == Driver))
+    {
+        LOG_ERROR(u"Enter: self or driver output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((NULL_PTR != *Self) || (NULL_PTR != *Driver))
+    {
+        LOG_ERROR(u"Enter: self %x or driver output %x is not NULL on entry", (UINT64)*Self, (UINT64)*Driver);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (SystemDriverVerbNone != Instance->ActiveVerb)
+    {
+        LOG_ERROR(u"Enter: instance %x is inside verb %u, verb %u is refused", (UINT64)Instance, (UINT64)Instance->ActiveVerb, (UINT64)Verb);
+        Status = E_BUSY;
+        goto Cleanup;
+    }
+
+    if ((NULL_PTR == Instance->Self) && (SystemDriverVerbPrepare != Verb))
+    {
+        LOG_ERROR(u"Enter: instance %x is not prepared, verb %u is refused", (UINT64)Instance, (UINT64)Verb);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Instance->ActiveVerb = Verb;
+    *Self = Instance->Self;
+    *Driver = &Instance->Descriptor.Header;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceLeave(IN SYSTEM_DRIVER_INSTANCE *Instance)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemDriverInstanceCheckInstance(u"Leave", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (SystemDriverVerbNone == Instance->ActiveVerb)
+    {
+        LOG_ERROR(u"Leave: instance %x was not entered", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Instance->ActiveVerb = SystemDriverVerbNone;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN DRIVER_CONTEXT Context)
+{
+    STATUS Status = E_OK;
+    SYSTEM_DRIVER_INSTANCE *CurrentInstance = NULL_PTR;
+    SYSTEM_DRIVER_INSTANCE *FoundInstance = NULL_PTR;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"FromContext: instance output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Instance)
+    {
+        LOG_ERROR(u"FromContext: instance output is not NULL on entry: %x", (UINT64)*Instance);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    CurrentInstance = SystemDriverInstances;
+    while ((NULL_PTR != CurrentInstance) && (NULL_PTR == FoundInstance))
+    {
+        if (Context.Value == CurrentInstance->Context.Value)
+        {
+            FoundInstance = CurrentInstance;
+        }
+        CurrentInstance = CurrentInstance->Next;
+    }
+
+    if (NULL_PTR == FoundInstance)
+    {
+        LOG_ERROR(u"FromContext: %x is not the context of an instance", Context.Value);
+        Status = E_ACCESS_DENIED;
+        goto Cleanup;
+    }
+
+    if (TRUE == FoundInstance->IsEnding)
+    {
+        LOG_ERROR(u"FromContext: the instance of context %x is ending", Context.Value);
+        Status = E_ACCESS_DENIED;
+        goto Cleanup;
+    }
+
+    *Instance = FoundInstance;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceGetInformation
+(
+    IN CONST SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT OPTIONAL DRIVER_CONTEXT *Context,
+    OUT OPTIONAL SYSTEM_HEAP **Heap,
+    OUT OPTIONAL SYSTEM_DRIVER_VERB *ActiveVerb
+)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemDriverInstanceCheckInstance(u"GetInformation", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Context)
+    {
+        Context->Value = Instance->Context.Value;
+    }
+
+    if (NULL_PTR != Heap)
+    {
+        *Heap = Instance->Heap;
+    }
+
+    if (NULL_PTR != ActiveVerb)
+    {
+        *ActiveVerb = Instance->ActiveVerb;
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceEnd(IN OUT SYSTEM_DRIVER_INSTANCE **Instance)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"End: instance pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == *Instance)
+    {
+        LOG_ERROR(u"End: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabCheckObject(SystemDriverInstanceRecordCache, *Instance);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"End: %x is not an instance", (UINT64)*Instance);
+        goto Cleanup;
+    }
+
+    if (SystemDriverVerbNone != (*Instance)->ActiveVerb)
+    {
+        LOG_ERROR(u"End: instance %x is inside verb %u", (UINT64)*Instance, (UINT64)(*Instance)->ActiveVerb);
+        Status = E_BUSY;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceReclaim(*Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    *Instance = NULL_PTR;
+
+Cleanup:
+    return Status;
+}
+
+/***************************************************************************************************
+ *  LOCAL FUNCTIONS
+ **************************************************************************************************/
+
+static STATUS API SystemDriverInstanceCheckInstance(IN CONST CHAR16 *FunctionName, IN CONST SYSTEM_DRIVER_INSTANCE *Instance)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == FunctionName)
+    {
+        LOG_ERROR(u"CheckInstance: function name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == SystemDriverInstanceRecordCache)
+    {
+        LOG_ERROR(u"%s: not initialized", FunctionName);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"%s: instance is NULL", FunctionName);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemSlabCheckObject(SystemDriverInstanceRecordCache, Instance);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"%s: %x is not a live instance", FunctionName, (UINT64)Instance);
+        goto Cleanup;
+    }
+
+    if (TRUE == Instance->IsEnding)
+    {
+        LOG_ERROR(u"%s: instance %x is ending", FunctionName, (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemDriverInstanceTakeWindow(OUT UINT64 *WindowIndex)
+{
+    STATUS Status = E_OK;
+    BOOLEAN FoundIndex = FALSE;
+
+    if (NULL_PTR == WindowIndex)
+    {
+        LOG_ERROR(u"TakeWindow: window index output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    for (UINT64 Index = 0; (Index < SYSTEM_DRIVER_INSTANCE_WINDOW_COUNT) && (FALSE == FoundIndex); Index ++)
+    {
+        if (0 == (SystemDriverInstanceUsedWindows & (1ULL << Index)))
+        {
+            SystemDriverInstanceUsedWindows |= 1ULL << Index;
+            *WindowIndex = Index;
+            FoundIndex = TRUE;
+        }
+    }
+
+    if (FALSE == FoundIndex)
+    {
+        LOG_ERROR(u"TakeWindow: all %u windows are in use", SYSTEM_DRIVER_INSTANCE_WINDOW_COUNT);
+        Status = E_OUT_OF_MEMORY;
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instance)
+{
+    STATUS Status = E_OK;
+    STATUS DestroyStatus = E_OK;
+    SYSTEM_DRIVER_INSTANCE **Link = NULL_PTR;
+    VOID *InstanceObject = NULL_PTR;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"Reclaim: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Instance->IsEnding = TRUE;
+
+    if (NULL_PTR != Instance->Heap)
+    {
+        DestroyStatus = SystemHeapDestroy(&Instance->Heap);
+        if (E_OK != DestroyStatus)
+        {
+            LOG_ERROR(u"Reclaim: destroying the heap of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
+            Status = E_NOT_OK;
+        }
+    }
+
+    if (NULL_PTR != Instance->HeapRegion)
+    {
+        DestroyStatus = SystemVirtualRangeRegionDestroy(&Instance->HeapRegion);
+        if (E_OK != DestroyStatus)
+        {
+            LOG_ERROR(u"Reclaim: destroying the heap region of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
+            Status = E_NOT_OK;
+        }
+    }
+
+    if (NULL_PTR != Instance->Arena)
+    {
+        DestroyStatus = SystemSlabArenaDestroy(&Instance->Arena);
+        if (E_OK != DestroyStatus)
+        {
+            LOG_ERROR(u"Reclaim: destroying the arena of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
+            Status = E_NOT_OK;
+        }
+    }
+
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Reclaim: window %u of instance %x stays taken", Instance->WindowIndex, (UINT64)Instance);
+        goto Cleanup;
+    }
+
+    Link = &SystemDriverInstances;
+    while ((NULL_PTR != *Link) && (Instance != *Link))
+    {
+        Link = &(*Link)->Next;
+    }
+
+    if (NULL_PTR == (*Link))
+    {
+        LOG_ERROR(u"Reclaim: instance %x is not on the list", (UINT64)Instance);
+        Status = E_NOT_OK;
+        goto Cleanup;
+    }
+
+    *Link = Instance->Next;
+    SystemDriverInstanceUsedWindows &= ~(1ULL << Instance->WindowIndex);
+
+    InstanceObject = (VOID *)Instance;
+    Status = SystemSlabFree(SystemDriverInstanceRecordCache, &InstanceObject);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Reclaim: freeing the record of instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}

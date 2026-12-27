@@ -27,6 +27,7 @@
 #include "system_kernel_stack.h"
 #include "system_device_memory.h"
 #include "system_dma_region.h"
+#include "system_driver_instance.h"
 #include "utils.h"
 #include "console_controller.h"
 #include "system_fonts.h"
@@ -250,6 +251,11 @@ STATUS API HigherHafKernelEntry(VOID)
     }
 
     if (E_OK != SystemDmaRegionInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemDriverInstanceInit())
     {
         while(1);
     }
