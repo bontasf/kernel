@@ -1,0 +1,326 @@
+/*
+ * Copyright (C) 2026 Sebastiano-Florin Bonta
+ *
+ * This file is part of BontaOS.
+ *
+ * BontaOS is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * BontaOS is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/***************************************************************************************************
+ *  INCLUDES
+ **************************************************************************************************/
+
+#include "system_driver_registry.h"
+
+#include "system_log.h"
+#include "mass_storage/block_device.h"
+
+/***************************************************************************************************
+ *  DEFINES
+ **************************************************************************************************/
+
+#define MODULE_TAG u"SYSTEM_DRIVER_REGISTRY"
+
+/***************************************************************************************************
+ *  TYPES
+ **************************************************************************************************/
+
+typedef struct _SYSTEM_DRIVER_REGISTRY_ENTRY
+{
+    CONST DRIVER_HEADER *Driver;
+    UINT8 ClassCode;
+    UINT8 SubclassCode;
+    UINT8 ProgrammingInterface;
+} SYSTEM_DRIVER_REGISTRY_ENTRY;
+
+/***************************************************************************************************
+ *  LOCAL VARIABLES
+ **************************************************************************************************/
+
+/* Set by the linker script */
+extern CONST UINT8 KernelImageTextStart[];
+extern CONST UINT8 KernelImageTextEnd[];
+
+/* The last entry has no driver */
+static CONST SYSTEM_DRIVER_REGISTRY_ENTRY SystemDriverRegistryEntries[] =
+{
+    { NULL_PTR, 0, 0, 0 },
+};
+
+/***************************************************************************************************
+ *  LOCAL FUNCTION DECLARATIONS
+ **************************************************************************************************/
+
+static STATUS API SystemDriverRegistryCheckBlockDevice(IN CONST BLOCK_DEVICE *Driver);
+
+static STATUS API SystemDriverRegistryCheckEntryPoint(IN CONST CHAR16 *Name, IN VIRTUAL_ADDRESS EntryPoint, IN BOOLEAN IsRequired);
+
+/***************************************************************************************************
+ *  PUBLIC FUNCTIONS
+ **************************************************************************************************/
+
+STATUS API SystemDriverRegistryCheck(IN CONST DRIVER_HEADER *Driver)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Driver)
+    {
+        LOG_ERROR(u"Check: driver is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (Driver->StructSize < sizeof(*Driver))
+    {
+        LOG_ERROR(u"Check: %u bytes is less than a header of %u", (UINT64)Driver->StructSize, (UINT64)sizeof(*Driver));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (DRIVER_BINARY_INTERFACE_VERSION != Driver->BinaryInterfaceVersion)
+    {
+        LOG_ERROR(u"Check: interface version %u, expected %u", (UINT64)Driver->BinaryInterfaceVersion, (UINT64)DRIVER_BINARY_INTERFACE_VERSION);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (Driver->Handoff >= HandoffClassCount)
+    {
+        LOG_ERROR(u"Check: unknown handoff class %u", (UINT64)Driver->Handoff);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"Prepare", (VIRTUAL_ADDRESS)Driver->Prepare, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"Teardown", (VIRTUAL_ADDRESS)Driver->Teardown, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"AttachDevice", (VIRTUAL_ADDRESS)Driver->AttachDevice, (HandoffNone != Driver->Handoff));
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"DetachDevice", (VIRTUAL_ADDRESS)Driver->DetachDevice, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"AdoptDevice", (VIRTUAL_ADDRESS)Driver->AdoptDevice, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"AdoptObject", (VIRTUAL_ADDRESS)Driver->AdoptObject, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"ReleaseObject", (VIRTUAL_ADDRESS)Driver->ReleaseObject, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"FlushGlobal", (VIRTUAL_ADDRESS)Driver->FlushGlobal, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"HandleInterrupt", (VIRTUAL_ADDRESS)Driver->HandleInterrupt, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"Recover", (VIRTUAL_ADDRESS)Driver->Recover, FALSE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (InterfaceTypeBlockDevice == Driver->InterfaceType)
+    {
+        Status = SystemDriverRegistryCheckBlockDevice((CONST BLOCK_DEVICE *)Driver);
+        if (E_OK != Status)
+        {
+            goto Cleanup;
+        }
+    }
+    else
+    {
+        LOG_ERROR(u"Check: interface type %u is not supported", (UINT64)Driver->InterfaceType);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverRegistryFind
+(
+    OUT CONST DRIVER_HEADER **Driver,
+    IN DRIVER_INTERFACE_TYPE InterfaceType,
+    IN UINT8 ClassCode,
+    IN UINT8 SubclassCode,
+    IN UINT8 ProgrammingInterface
+)
+{
+    STATUS Status = E_OK;
+    UINT64 DriverIndex = 0;
+    CONST DRIVER_HEADER *FoundDriver = NULL_PTR;
+
+    if (NULL_PTR == Driver)
+    {
+        LOG_ERROR(u"Find: driver output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Driver)
+    {
+        LOG_ERROR(u"Find: driver output is not NULL on entry: %x", (UINT64)*Driver);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    while ((NULL_PTR != SystemDriverRegistryEntries[DriverIndex].Driver) && (NULL_PTR == FoundDriver))
+    {
+        if ((InterfaceType == SystemDriverRegistryEntries[DriverIndex].Driver->InterfaceType) &&
+            (ClassCode == SystemDriverRegistryEntries[DriverIndex].ClassCode) &&
+            (SubclassCode == SystemDriverRegistryEntries[DriverIndex].SubclassCode) &&
+            (ProgrammingInterface == SystemDriverRegistryEntries[DriverIndex].ProgrammingInterface))
+        {
+            FoundDriver = SystemDriverRegistryEntries[DriverIndex].Driver;
+        }
+
+        DriverIndex ++;
+    }
+
+    if (NULL_PTR == FoundDriver)
+    {
+        LOG_DEBUG(u"Find: no driver for class %x %x %x", (UINT64)ClassCode, (UINT64)SubclassCode, (UINT64)ProgrammingInterface);
+        Status = E_NOT_FOUND;
+        goto Cleanup;
+    }
+
+    *Driver = FoundDriver;
+
+Cleanup:
+    return Status;
+}
+
+/***************************************************************************************************
+ *  LOCAL FUNCTIONS
+ **************************************************************************************************/
+
+static STATUS API SystemDriverRegistryCheckBlockDevice(IN CONST BLOCK_DEVICE *Driver)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Driver)
+    {
+        LOG_ERROR(u"CheckBlockDevice: driver is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (sizeof(*Driver) != Driver->Header.StructSize)
+    {
+        LOG_ERROR(u"CheckBlockDevice: %u bytes, expected %u", (UINT64)Driver->Header.StructSize, (UINT64)sizeof(*Driver));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"HandleInterrupt", (VIRTUAL_ADDRESS)Driver->Header.HandleInterrupt, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"SubmitIdentify", (VIRTUAL_ADDRESS)Driver->Operations.SubmitIdentify, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"GetUnit", (VIRTUAL_ADDRESS)Driver->Operations.GetUnit, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"SubmitRead", (VIRTUAL_ADDRESS)Driver->Operations.SubmitRead, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"SubmitWrite", (VIRTUAL_ADDRESS)Driver->Operations.SubmitWrite, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"SubmitFlush", (VIRTUAL_ADDRESS)Driver->Operations.SubmitFlush, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemDriverRegistryCheckEntryPoint(IN CONST CHAR16 *Name, IN VIRTUAL_ADDRESS EntryPoint, IN BOOLEAN IsRequired)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Name)
+    {
+        LOG_ERROR(u"CheckEntryPoint: name is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == EntryPoint) && (TRUE == IsRequired))
+    {
+        LOG_ERROR(u"CheckEntryPoint: %s is missing", Name);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 != EntryPoint) && ((EntryPoint < (VIRTUAL_ADDRESS)KernelImageTextStart) || (EntryPoint >= (VIRTUAL_ADDRESS)KernelImageTextEnd)))
+    {
+        LOG_ERROR(u"CheckEntryPoint: %s at %x is outside the kernel's code", Name, EntryPoint);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
