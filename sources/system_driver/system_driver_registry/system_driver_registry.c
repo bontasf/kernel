@@ -95,6 +95,13 @@ STATUS API SystemDriverRegistryCheck(IN CONST DRIVER_HEADER *Driver)
         goto Cleanup;
     }
 
+    if (NULL_PTR == Driver->Name)
+    {
+        LOG_ERROR(u"Check: driver %x has no name", (UINT64)Driver);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     if (Driver->Handoff >= HandoffClassCount)
     {
         LOG_ERROR(u"Check: unknown handoff class %u", (UINT64)Driver->Handoff);

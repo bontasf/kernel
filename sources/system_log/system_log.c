@@ -35,15 +35,28 @@
 
 #define MAXIMUM_LOG_CONSUMERS 0x10U
 
+#define LOG_LINE_LENGTH 1024
+
+/* Room past the last full character for one 64-bit number, the newline and the terminator */
+#define LOG_LINE_RESERVE 23
+
 static LOG_CONSUMER LogConsumers[MAXIMUM_LOG_CONSUMERS];
 static UINT8 NumberOfConsumers = 0;
+
+typedef struct _LOG_VALUES
+{
+    BOOLEAN IsFromDriver;
+    __builtin_va_list KernelValues;
+    __builtin_ms_va_list DriverValues;
+} LOG_VALUES;
 
 static CHAR16 *AddInt(IN OUT CHAR16 *Output, IN INT64 Value);
 static CHAR16 *AddUint(IN OUT CHAR16 *Output, IN UINT64 Value);
 static CHAR16 *AddHex(IN OUT CHAR16 *Output, IN UINT64 Value);
-static CHAR16 *AddString(IN OUT CHAR16 *Output, IN CONST CHAR16 *String);
-static VOID BuildOutputString(OUT CHAR16 *Output, IN CONST CHAR16 *Format, ...);
-static VOID BuildFormatOutputString(OUT CHAR16 *Output, IN CONST CHAR16 *Format, __builtin_va_list ArgumentList);
+static CHAR16 *AddString(IN OUT CHAR16 *Output, IN CHAR16 *End, IN CONST CHAR16 *String);
+static UINT64 GetNextValue(IN OUT LOG_VALUES *Values);
+static CHAR16 *AddFormat(IN OUT CHAR16 *Output, IN CHAR16 *End, IN CONST CHAR16 *Format, IN OUT LOG_VALUES *Values);
+static VOID WriteLine(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, IN OUT LOG_VALUES *Values);
 
 VOID LogInit(VOID)
 {
@@ -56,59 +69,61 @@ VOID LogInit(VOID)
 
 VOID LogDebug(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...)
 {
-    CHAR16 FormatOutput[1024];
-    CHAR16 Output[1024];
-    __builtin_va_list ArgumentList;
-    __builtin_va_start(ArgumentList, Format);
-    BuildFormatOutputString(FormatOutput, Format, ArgumentList);
-    BuildOutputString(Output, u"%s: %s\n", ModuleTag, FormatOutput);
+    LOG_VALUES Values;
 
-    for (UINT64 Index = 0; Index < NumberOfConsumers; Index ++)
-    {
-        LogConsumers[Index](Output, DEBUGG_TEXT_COLOR);
-    }
+    Values.IsFromDriver = FALSE;
+    __builtin_va_start(Values.KernelValues, Format);
+    WriteLine(ModuleTag, Format, &Values);
+    __builtin_va_end(Values.KernelValues);
 }
+
 VOID LogInfo(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...)
 {
-    CHAR16 FormatOutput[1024];
-    CHAR16 Output[1024];
-    __builtin_va_list ArgumentList;
-    __builtin_va_start(ArgumentList, Format);
-    BuildFormatOutputString(FormatOutput, Format, ArgumentList);
-    BuildOutputString(Output, u"%s: %s\n", ModuleTag, FormatOutput);
+    LOG_VALUES Values;
 
-    for (UINT64 Index = 0; Index < NumberOfConsumers; Index ++)
-    {
-        LogConsumers[Index](Output, DEBUGG_TEXT_COLOR);
-    }
+    Values.IsFromDriver = FALSE;
+    __builtin_va_start(Values.KernelValues, Format);
+    WriteLine(ModuleTag, Format, &Values);
+    __builtin_va_end(Values.KernelValues);
 }
+
 VOID LogWarning(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...)
 {
-    CHAR16 FormatOutput[1024];
-    CHAR16 Output[1024];
-    __builtin_va_list ArgumentList;
-    __builtin_va_start(ArgumentList, Format);
-    BuildFormatOutputString(FormatOutput, Format, ArgumentList);
-    BuildOutputString(Output, u"%s: %s\n", ModuleTag, FormatOutput);
+    LOG_VALUES Values;
 
-    for (UINT64 Index = 0; Index < NumberOfConsumers; Index ++)
-    {
-        LogConsumers[Index](Output, DEBUGG_TEXT_COLOR);
-    }
+    Values.IsFromDriver = FALSE;
+    __builtin_va_start(Values.KernelValues, Format);
+    WriteLine(ModuleTag, Format, &Values);
+    __builtin_va_end(Values.KernelValues);
 }
+
 VOID LogError(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...)
 {
-    CHAR16 FormatOutput[1024];
-    CHAR16 Output[1024];
-    __builtin_va_list ArgumentList;
-    __builtin_va_start(ArgumentList, Format);
-    BuildFormatOutputString(FormatOutput, Format, ArgumentList);
-    BuildOutputString(Output, u"%s: %s\n", ModuleTag, FormatOutput);
+    LOG_VALUES Values;
 
-    for (UINT64 Index = 0; Index < NumberOfConsumers; Index ++)
+    Values.IsFromDriver = FALSE;
+    __builtin_va_start(Values.KernelValues, Format);
+    WriteLine(ModuleTag, Format, &Values);
+    __builtin_va_end(Values.KernelValues);
+}
+
+STATUS API LogWriteDriverLine(IN UINT32 Level, IN CONST CHAR16 *DriverName, IN CONST CHAR16 *Format, IN __builtin_ms_va_list Values)
+{
+    STATUS Status = E_OK;
+    LOG_VALUES DriverValues;
+
+    if ((Level > LOG_LEVEL_ERROR) || (NULL_PTR == DriverName) || (NULL_PTR == Format))
     {
-        LogConsumers[Index](Output, DEBUGG_TEXT_COLOR);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
     }
+
+    DriverValues.IsFromDriver = TRUE;
+    DriverValues.DriverValues = Values;
+    WriteLine(DriverName, Format, &DriverValues);
+
+Cleanup:
+    return Status;
 }
 
 VOID LogRegisterConsumer(CONST LOG_CONSUMER LogConsumer)
@@ -119,28 +134,16 @@ VOID LogRegisterConsumer(CONST LOG_CONSUMER LogConsumer)
 
 static CHAR16 *AddInt(IN OUT CHAR16 *Output, IN INT64 Value)
 {
-    UINT64 Lenght = 0;
+    UINT64 Magnitude = (UINT64)Value;
 
     if (Value < 0)
     {
         Output[0] = u'-';
         Output++;
+        Magnitude = 0 - Magnitude;
     }
 
-    do
-    {
-        Output[Lenght++] = u'0' + (Value % 10);
-        Value /= 10;
-    } while (Value > 0);
-
-    for (UINT64 i = 0; i < Lenght / 2; ++i)
-    {
-        CHAR16 Charater = Output[i];
-        Output[i] = Output[Lenght - i - 1];
-        Output[Lenght - i - 1] = Charater;
-    }
-
-    return Output + Lenght;
+    return AddUint(Output, Magnitude);
 }
 
 static CHAR16 *AddUint(IN OUT CHAR16 *Output, IN UINT64 Value)
@@ -191,9 +194,14 @@ static CHAR16 *AddHex(IN OUT CHAR16 *Output, IN UINT64 Value)
 
     return Output + Lenght;
 }
-static CHAR16 *AddString(IN OUT CHAR16 *Output, IN CONST CHAR16 *String)
+static CHAR16 *AddString(IN OUT CHAR16 *Output, IN CHAR16 *End, IN CONST CHAR16 *String)
 {
-    for (UINT64 i = 0; u'\0' != String[i]; ++i)
+    if (NULL_PTR == String)
+    {
+        String = u"(null)";
+    }
+
+    for (UINT64 i = 0; (u'\0' != String[i]) && (Output < End); ++i)
     {
         Output[0] = String[i];
         Output++;
@@ -202,21 +210,27 @@ static CHAR16 *AddString(IN OUT CHAR16 *Output, IN CONST CHAR16 *String)
     return Output;
 }
 
-static VOID BuildOutputString(OUT CHAR16 *Output, IN CONST CHAR16 *Format, ...)
+static UINT64 GetNextValue(IN OUT LOG_VALUES *Values)
 {
-    __builtin_va_list ArgumentList;
-    __builtin_va_start(ArgumentList, Format);
-    BuildFormatOutputString(Output, Format, ArgumentList);
+    UINT64 Value = 0;
+
+    if (TRUE == Values->IsFromDriver)
+    {
+        Value = __builtin_va_arg(Values->DriverValues, UINT64);
+    }
+    else
+    {
+        Value = __builtin_va_arg(Values->KernelValues, UINT64);
+    }
+
+    return Value;
 }
 
-static VOID BuildFormatOutputString(OUT CHAR16 *Output, IN CONST CHAR16 *Format, __builtin_va_list ArgumentList)
+static CHAR16 *AddFormat(IN OUT CHAR16 *Output, IN CHAR16 *End, IN CONST CHAR16 *Format, IN OUT LOG_VALUES *Values)
 {
     BOOLEAN OutputTypeMarker = FALSE;
-    INT64 Int64Value = 0;
-    UINT64 Uint64Value = 0;
-    CONST CHAR16 *StringValue = 0;
 
-    for (UINT64 i = 0; u'\0' != Format[i]; ++i)
+    for (UINT64 i = 0; (u'\0' != Format[i]) && (Output < End); ++i)
     {
         if (FALSE == OutputTypeMarker)
         {
@@ -235,23 +249,19 @@ static VOID BuildFormatOutputString(OUT CHAR16 *Output, IN CONST CHAR16 *Format,
             switch (Format[i])
             {
             case INT64_TYPE:
-                Int64Value = __builtin_va_arg(ArgumentList, INT64);
-                Output = AddInt(Output, Int64Value);
+                Output = AddInt(Output, (INT64)GetNextValue(Values));
                 break;
 
             case UINT64_TYPE:
-                Uint64Value = __builtin_va_arg(ArgumentList, UINT64);
-                Output = AddUint(Output, Uint64Value);
+                Output = AddUint(Output, GetNextValue(Values));
                 break;
 
             case HEX_TYPE:
-                Uint64Value = __builtin_va_arg(ArgumentList, UINT64);
-                Output = AddHex(Output, Uint64Value);
+                Output = AddHex(Output, GetNextValue(Values));
                 break;
 
             case STRING_TYPE:
-                StringValue = __builtin_va_arg(ArgumentList, CONST CHAR16 *);
-                Output = AddString(Output, StringValue);
+                Output = AddString(Output, End, (CONST CHAR16 *)GetNextValue(Values));
                 break;
             default:
                 Output[0] = u'%';
@@ -262,6 +272,23 @@ static VOID BuildFormatOutputString(OUT CHAR16 *Output, IN CONST CHAR16 *Format,
         }
     }
 
-    Output[0] = '\0';
-    __builtin_va_end(ArgumentList);
+    return Output;
+}
+
+static VOID WriteLine(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, IN OUT LOG_VALUES *Values)
+{
+    CHAR16 Line[LOG_LINE_LENGTH];
+    CHAR16 *End = &Line[LOG_LINE_LENGTH - LOG_LINE_RESERVE];
+    CHAR16 *Output = Line;
+
+    Output = AddString(Output, End, ModuleTag);
+    Output = AddString(Output, End, u": ");
+    Output = AddFormat(Output, End, Format, Values);
+    Output[0] = u'\n';
+    Output[1] = u'\0';
+
+    for (UINT64 Index = 0; Index < NumberOfConsumers; Index ++)
+    {
+        LogConsumers[Index](Line, DEBUGG_TEXT_COLOR);
+    }
 }

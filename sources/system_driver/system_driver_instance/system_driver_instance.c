@@ -189,7 +189,7 @@ STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN 
 
     NewInstance = (SYSTEM_DRIVER_INSTANCE *)NewInstanceObject;
     MemorySet(NewInstance, 0, sizeof(*NewInstance));
-    MemoryCopy(Driver, &NewInstance->Descriptor, Driver->StructSize);
+    MemoryCopy(&NewInstance->Descriptor, Driver, Driver->StructSize);
     SystemDriverInstanceLastContext = SystemDriverInstanceLastContext + 1;
     NewInstance->Context.Value = SystemDriverInstanceLastContext;
     NewInstance->WindowIndex = WindowIndex;
@@ -441,7 +441,8 @@ STATUS API SystemDriverInstanceGetInformation
     IN CONST SYSTEM_DRIVER_INSTANCE *Instance,
     OUT OPTIONAL DRIVER_CONTEXT *Context,
     OUT OPTIONAL SYSTEM_HEAP **Heap,
-    OUT OPTIONAL SYSTEM_DRIVER_VERB *ActiveVerb
+    OUT OPTIONAL SYSTEM_DRIVER_VERB *ActiveVerb,
+    OUT OPTIONAL CONST CHAR16 **Name
 )
 {
     STATUS Status = E_OK;
@@ -465,6 +466,11 @@ STATUS API SystemDriverInstanceGetInformation
     if (NULL_PTR != ActiveVerb)
     {
         *ActiveVerb = Instance->ActiveVerb;
+    }
+
+    if (NULL_PTR != Name)
+    {
+        *Name = Instance->Descriptor.Header.Name;
     }
 
 Cleanup:

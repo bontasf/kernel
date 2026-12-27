@@ -38,6 +38,7 @@ VOID LogDebug(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...);
 VOID LogInfo(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...);
 VOID LogWarning(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...);
 VOID LogError(IN CONST CHAR16 *ModuleTag, IN CONST CHAR16 *Format, ...);
+STATUS API LogWriteDriverLine(IN UINT32 Level, IN CONST CHAR16 *DriverName, IN CONST CHAR16 *Format, IN __builtin_ms_va_list Values);
 
 #if LOG_LEVEL <= LOG_LEVEL_DEBUG
 #define LOG_DEBUG(...) LogDebug(MODULE_TAG, __VA_ARGS__);

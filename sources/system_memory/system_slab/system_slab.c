@@ -197,7 +197,7 @@ STATUS API SystemSlabInit(VOID)
     }
 
     MemorySet(&SystemSlabCacheOfCaches, 0, sizeof(SystemSlabCacheOfCaches));
-    MemoryCopy(u"SLAB", SystemSlabCacheOfCaches.Tag, SYSTEM_SLAB_TAG_LENGTH * sizeof(*SystemSlabCacheOfCaches.Tag));
+    MemoryCopy(SystemSlabCacheOfCaches.Tag, u"SLAB", SYSTEM_SLAB_TAG_LENGTH * sizeof(*SystemSlabCacheOfCaches.Tag));
     SystemSlabCacheOfCaches.Arena = &SystemSlabKernelArena;
     SystemSlabCacheOfCaches.ObjectsPerSlab = SYSTEM_MEMORY_PAGE_SIZE / sizeof(SYSTEM_SLAB_CACHE);
     SystemSlabCacheOfCaches.ObjectSize = sizeof(SYSTEM_SLAB_CACHE);
@@ -286,7 +286,7 @@ STATUS API SystemSlabArenaCreate(OUT SYSTEM_SLAB_ARENA **Arena, IN VIRTUAL_ADDRE
         goto Cleanup;
     }
 
-    MemoryCopy(&NewArena, ArenaObject, sizeof(NewArena));
+    MemoryCopy(ArenaObject, &NewArena, sizeof(NewArena));
     *Arena = (SYSTEM_SLAB_ARENA *)ArenaObject;
 
 Cleanup:
@@ -446,7 +446,7 @@ STATUS API SystemSlabCacheCreate
     }
 
     NewCache = (SYSTEM_SLAB_CACHE *)NewRecord;
-    MemoryCopy(Tag, NewCache->Tag, SYSTEM_SLAB_TAG_LENGTH * sizeof(*NewCache->Tag));
+    MemoryCopy(NewCache->Tag, Tag, SYSTEM_SLAB_TAG_LENGTH * sizeof(*NewCache->Tag));
     NewCache->Arena = Arena;
     NewCache->ObjectsPerSlab = SYSTEM_MEMORY_PAGE_SIZE / RoundedSize;
     NewCache->InUse = 0;

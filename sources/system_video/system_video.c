@@ -139,7 +139,7 @@ STATUS API SystemVideoRegisterApplicationView(IN CONST APPLICATION_VIEW *Applica
 
         if (0 != NumberOfApplications)
         {
-            MemoryCopy(Applications, NewApplications, NumberOfApplications * sizeof(*Applications));
+            MemoryCopy(NewApplications, Applications, NumberOfApplications * sizeof(*Applications));
             OldApplications = (VOID *)Applications;
             (VOID) SystemHeapFree(&OldApplications);
         }

@@ -98,7 +98,7 @@ static STATUS API KernelDisplayInit(VOID)
     LoaderVideoAdapter = (CONST VIDEO_ADAPTER *)PhysicalToVirtual((PHYSICAL_ADDRESS)KernelArguments->VideoAdapter);
     LoaderFont = (CONST HII_CHARACTERS *)PhysicalToVirtual((PHYSICAL_ADDRESS)KernelArguments->CharatersBitmap);
 
-    MemoryCopy(LoaderVideoAdapter, &KernelVideoAdapter, sizeof(KernelVideoAdapter));
+    MemoryCopy(&KernelVideoAdapter, LoaderVideoAdapter, sizeof(KernelVideoAdapter));
     Status = SystemDeviceMemoryMap(&FrameBufferAddress, KernelVideoAdapter.FrameBufferBase, KernelVideoAdapter.FrameBufferSize, MemoryCacheWriteCombining);
     if (E_OK != Status)
     {
