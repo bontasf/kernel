@@ -40,6 +40,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_fonts \
 			   -Isources/console_controller \
 			   -Isources/system_log \
+			   -Isources/system_time \
 			   -Isources/global_descriptor_table \
 			   -Isources/interrupt_descriptor_table \
 			   -Isources/exception_handler \
@@ -82,6 +83,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_fonts/system_fonts.c \
 		  sources/console_controller/console_controller.c \
 		  sources/system_log/system_log.c \
+		  sources/system_time/system_time.c \
 		  sources/global_descriptor_table/global_descriptor_table.c \
 		  sources/interrupt_descriptor_table/interrupt_descriptor_table.c \
 		  sources/exception_handler/exception_handler.c \
@@ -104,6 +106,7 @@ SOURCES = sources/kernel.c \
 		  sources/acpi2_parser/sdth_parser/sdth_parser.c \
 		  sources/acpi2_parser/madt_parser/madt_parser.c \
 		  sources/acpi2_parser/mcfg_parser/mcfg_parser.c \
+		  sources/acpi2_parser/hpet_parser/hpet_parser.c \
 		  sources/pic/pic.c \
 		  sources/port/port.c \
 		  sources/msr/msr.c \

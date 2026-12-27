@@ -29,6 +29,7 @@
 #include "system_dma_region.h"
 #include "system_driver_instance.h"
 #include "system_driver_slot.h"
+#include "system_time.h"
 #include "utils.h"
 #include "console_controller.h"
 #include "system_fonts.h"
@@ -287,6 +288,11 @@ STATUS API HigherHafKernelEntry(VOID)
     }
 
     Acpi2FillSystemConfigurationTable(RdtsPointer, &SystemConfigurationTable);
+    if (E_OK != SystemTimeInit(SystemConfigurationTable.HpetBaseAddress))
+    {
+        LOG_ERROR(u"No clock, a device that does not answer cannot be given up");
+    }
+
     LOG_INFO(u"ECAM base address: %x", SystemConfigurationTable.MemoryMappedConfigurationBaseAddress);
     LOG_INFO(u"Mapping ECAM Space");
     if (E_OK != SystemDeviceMemoryMap(&PcieConfigurationAddress, SystemConfigurationTable.MemoryMappedConfigurationBaseAddress, 256ULL * 32ULL * 8ULL * SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))

@@ -23,12 +23,14 @@
 #include "../sdth_parser/sdth_parser.h"
 #include "../madt_parser/madt_parser.h"
 #include "../mcfg_parser/mcfg_parser.h"
+#include "../hpet_parser/hpet_parser.h"
 #include "utils.h"
 
 #define MODULE_TAG u"XSDT"
 
 #define MADT_SIGNATURE "APIC"
 #define MCFG_SIGNATURE "MCFG"
+#define HPET_SIGNATURE "HPET"
 
 typedef struct _EXTENDED_SYSTEM_DESCRIPTION_TABLE
 {
@@ -56,6 +58,10 @@ STATUS API XsdtFillSystemConfigurationTable(CONST UINT64 ExtendedSystemDescripti
         else if (0 == MemoryCompare(Sdth->Signature, MCFG_SIGNATURE, 4))
         {
             McfgFillSystemConfigurationTable(Xsdt->Entries[EntryIndex], SystemConfiguration);
+        }
+        else if (0 == MemoryCompare(Sdth->Signature, HPET_SIGNATURE, 4))
+        {
+            (VOID) HpetFillSystemConfigurationTable(Xsdt->Entries[EntryIndex], SystemConfiguration);
         }
         else
         {

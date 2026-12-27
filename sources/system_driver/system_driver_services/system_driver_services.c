@@ -27,6 +27,7 @@
 #include "utils.h"
 #include "system_log.h"
 #include "system_heap.h"
+#include "system_time.h"
 #include "system_driver_instance.h"
 
 /***************************************************************************************************
@@ -240,8 +241,7 @@ static STATUS API SystemDriverServicesTimeGetNanoseconds(OUT UINT64 *Nanoseconds
         goto Cleanup;
     }
 
-    *Nanoseconds = 0;
-    Status = E_NOT_SUPPORTED;
+    Status = SystemTimeGetNanoseconds(Nanoseconds);
 
 Cleanup:
     return Status;
