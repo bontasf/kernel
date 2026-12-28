@@ -29,6 +29,7 @@
 #include "system_heap.h"
 #include "system_time.h"
 #include "system_driver_instance.h"
+#include "system_completion.h"
 
 /***************************************************************************************************
  *  DEFINES
@@ -54,6 +55,12 @@ static STATUS API SystemDriverServicesLog(IN DRIVER_CONTEXT Context, IN UINT32 L
 
 static STATUS API SystemDriverServicesTimeGetNanoseconds(OUT UINT64 *Nanoseconds);
 
+static STATUS API SystemDriverServicesDmaArenaRequest(IN DRIVER_CONTEXT Context, OUT DRIVER_DMA_VIEW *Arena, IN UINT64 ByteCount, IN UINT64 Flags);
+
+static STATUS API SystemDriverServicesDmaReserve(IN DRIVER_CONTEXT Context, OUT UINT64 *ArenaOffset, IN UINT64 ByteCount, IN UINT64 Alignment);
+
+static STATUS API SystemDriverServicesDeviceEnableDma(IN DRIVER_CONTEXT Context);
+
 static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN DRIVER_CONTEXT Context, OUT SYSTEM_HEAP **Heap);
 
 /***************************************************************************************************
@@ -70,6 +77,15 @@ static CONST DRIVER_SERVICES_COMMON SystemDriverServicesCommon =
     .MemoryCompare = SystemDriverServicesMemoryCompare,
     .Log = SystemDriverServicesLog,
     .TimeGetNanoseconds = SystemDriverServicesTimeGetNanoseconds,
+};
+
+static CONST DEVICE_SERVICES SystemDriverServicesDevice =
+{
+    .StructSize = sizeof(DEVICE_SERVICES),
+    .DmaArenaRequest = SystemDriverServicesDmaArenaRequest,
+    .DmaReserve = SystemDriverServicesDmaReserve,
+    .DeviceEnableDma = SystemDriverServicesDeviceEnableDma,
+    .UpcallPost = SystemCompletionPost,
 };
 
 /***************************************************************************************************
@@ -95,6 +111,30 @@ STATUS API SystemDriverServicesGetCommon(OUT CONST DRIVER_SERVICES_COMMON **Serv
     }
 
     *Services = &SystemDriverServicesCommon;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverServicesGetDevice(OUT CONST DEVICE_SERVICES **Services)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Services)
+    {
+        LOG_ERROR(u"GetDevice: services output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Services)
+    {
+        LOG_ERROR(u"GetDevice: services output is not NULL on entry: %x", (UINT64)*Services);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    *Services = &SystemDriverServicesDevice;
 
 Cleanup:
     return Status;
@@ -216,7 +256,7 @@ static STATUS API SystemDriverServicesLog(IN DRIVER_CONTEXT Context, IN UINT32 L
         goto Cleanup;
     }
 
-    Status = SystemDriverInstanceGetInformation(Instance, &Context, NULL_PTR, NULL_PTR, &Name);
+    Status = SystemDriverInstanceGetInformation(Instance, NULL_PTR, NULL_PTR, NULL_PTR, &Name);
     if (E_OK != Status)
     {
         goto Cleanup;
@@ -247,6 +287,47 @@ Cleanup:
     return Status;
 }
 
+static STATUS API SystemDriverServicesDmaArenaRequest(IN DRIVER_CONTEXT Context, OUT DRIVER_DMA_VIEW *Arena, IN UINT64 ByteCount, IN UINT64 Flags)
+{
+    STATUS Status = E_OK;
+    SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
+
+    Status = SystemDriverInstanceFromContext(&Instance, Context);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceCreateDmaArena(Instance, Arena, ByteCount, Flags);
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemDriverServicesDmaReserve(IN DRIVER_CONTEXT Context, OUT UINT64 *ArenaOffset, IN UINT64 ByteCount, IN UINT64 Alignment)
+{
+    STATUS Status = E_OK;
+    SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
+
+    Status = SystemDriverInstanceFromContext(&Instance, Context);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceReserveDma(Instance, ArenaOffset, ByteCount, Alignment);
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemDriverServicesDeviceEnableDma(IN DRIVER_CONTEXT Context)
+{
+    LOG_ERROR(u"DeviceEnableDma: context %x has no device, device contexts do not exist yet", Context.Value);
+
+    return E_NOT_SUPPORTED;
+}
+
 static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN DRIVER_CONTEXT Context, OUT SYSTEM_HEAP **Heap)
 {
     STATUS Status = E_OK;
@@ -267,7 +348,7 @@ static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN D
         goto Cleanup;
     }
 
-    Status = SystemDriverInstanceGetInformation(Instance, &Context, &InstanceHeap, &ActiveVerb, NULL_PTR);
+    Status = SystemDriverInstanceGetInformation(Instance, NULL_PTR, &InstanceHeap, &ActiveVerb, NULL_PTR);
     if (E_OK != Status)
     {
         goto Cleanup;

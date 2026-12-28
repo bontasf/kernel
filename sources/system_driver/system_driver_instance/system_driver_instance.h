@@ -80,6 +80,22 @@ STATUS API SystemDriverInstanceGetInformation
     OUT OPTIONAL CONST CHAR16 **Name
 );
 
+STATUS API SystemDriverInstanceCreateDmaArena
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT DRIVER_DMA_VIEW *Arena,
+    IN UINT64 ByteCount,
+    IN UINT64 Flags
+);
+
+STATUS API SystemDriverInstanceReserveDma
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT UINT64 *ArenaOffset,
+    IN UINT64 ByteCount,
+    IN UINT64 Alignment
+);
+
 STATUS API SystemDriverInstanceEnd(IN OUT SYSTEM_DRIVER_INSTANCE **Instance);
 
 #endif /* _SYSTEM_DRIVER_INSTANCE_H_ */

@@ -408,6 +408,7 @@ static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYST
     DRIVER_CONFIGURATION DriverConfiguration;
     DRIVER_CONTEXT DriverContext;
     CONST DRIVER_SERVICES_COMMON *CommonServices = NULL_PTR;
+    CONST DEVICE_SERVICES *DeviceServices = NULL_PTR;
 
     if ((NULL_PTR == Driver) || (NULL_PTR == Instance))
     {
@@ -445,10 +446,21 @@ static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYST
         goto Cleanup;
     }
 
+    if (InterfaceTypeBlockDevice == Driver->InterfaceType)
+    {
+        Status = SystemDriverServicesGetDevice(&DeviceServices);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: reading the device services failed with status %x", Status);
+            goto Cleanup;
+        }
+    }
+
     MemorySet(&DriverConfiguration, 0, sizeof(DriverConfiguration));
     DriverConfiguration.StructSize = sizeof(DriverConfiguration);
     DriverConfiguration.Context.Value = DriverContext.Value;
     DriverConfiguration.CommonServices = CommonServices;
+    DriverConfiguration.DeviceServices = DeviceServices;
 
     Status = SystemDriverInstancePrepare(NewInstance, &DriverConfiguration);
     if (E_OK != Status)

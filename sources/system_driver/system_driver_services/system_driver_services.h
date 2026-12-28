@@ -33,4 +33,6 @@
 
 STATUS API SystemDriverServicesGetCommon(OUT CONST DRIVER_SERVICES_COMMON **Services);
 
+STATUS API SystemDriverServicesGetDevice(OUT CONST DEVICE_SERVICES **Services);
+
 #endif /* _SYSTEM_DRIVER_SERVICES_H_ */

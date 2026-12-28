@@ -24,11 +24,13 @@
 #include "system_driver_instance.h"
 
 #include "status.h"
+#include "driver_services.h"
 #include "mass_storage/block_device.h"
 #include "utils.h"
 #include "system_memory_types.h"
 #include "system_slab.h"
 #include "system_virtual_range.h"
+#include "system_dma_region.h"
 #include "system_log.h"
 #include "system_driver_registry.h"
 
@@ -68,6 +70,8 @@ typedef struct _SYSTEM_DRIVER_INSTANCE
     SYSTEM_SLAB_ARENA *Arena;
     SYSTEM_VIRTUAL_RANGE_REGION *HeapRegion;
     SYSTEM_HEAP *Heap;
+    SYSTEM_DMA_REGION *DmaArena;
+    BOOLEAN IsDma64Bit;
 } SYSTEM_DRIVER_INSTANCE;
 
 /***************************************************************************************************
@@ -475,6 +479,167 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemDriverInstanceCreateDmaArena
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT DRIVER_DMA_VIEW *Arena,
+    IN UINT64 ByteCount,
+    IN UINT64 Flags
+)
+{
+    STATUS Status = E_OK;
+    UINT64 RegionFlags = SYSTEM_DMA_REGION_FLAG_BELOW_4GIB;
+    UINT64 ReservedByteCount = 0;
+
+    Status = SystemDriverInstanceCheckInstance(u"CreateDmaArena", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Arena)
+    {
+        LOG_ERROR(u"CreateDmaArena: arena output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 != Arena->VirtualAddress) || (0 != Arena->DeviceAddress) || (0 != Arena->ByteCount))
+    {
+        LOG_ERROR(u"CreateDmaArena: arena output is not empty on entry: %x, %x, %u bytes", Arena->VirtualAddress, Arena->DeviceAddress, Arena->ByteCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == ByteCount)
+    {
+        LOG_ERROR(u"CreateDmaArena: byte count is 0");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != (Flags & ~DRIVER_DMA_ARENA_64_BIT))
+    {
+        LOG_ERROR(u"CreateDmaArena: unknown flags %x", Flags);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (SystemDriverVerbPrepare != Instance->ActiveVerb)
+    {
+        LOG_ERROR(u"CreateDmaArena: refused for instance %x inside verb %u, only Prepare may ask", (UINT64)Instance, (UINT64)Instance->ActiveVerb);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Instance->DmaArena)
+    {
+        LOG_ERROR(u"CreateDmaArena: instance %x already has an arena", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (0 != (Flags & DRIVER_DMA_ARENA_64_BIT))
+    {
+        RegionFlags = 0;
+    }
+
+    Status = SystemDmaRegionCreate(&Instance->DmaArena, ByteCount, RegionFlags);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"CreateDmaArena: creating %u bytes for instance %x failed with status %x", ByteCount, (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+    Instance->IsDma64Bit = (0 != (Flags & DRIVER_DMA_ARENA_64_BIT));
+    Status = SystemDmaRegionGetInformation
+    (
+        Instance->DmaArena,
+        &Arena->VirtualAddress,
+        &Arena->DeviceAddress,
+        &Arena->ByteCount,
+        &ReservedByteCount
+    );
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"CreateDmaArena: reading the arena of instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceReserveDma
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT UINT64 *ArenaOffset,
+    IN UINT64 ByteCount,
+    IN UINT64 Alignment
+)
+{
+    STATUS Status = E_OK;
+    VIRTUAL_ADDRESS ArenaVirtualAddress = 0;
+    UINT64 ArenaDeviceAddress = 0;
+    UINT64 ArenaByteCount = 0;
+    UINT64 ReservedByteCount = 0;
+    VIRTUAL_ADDRESS VirtualAddress = 0;
+    UINT64 DeviceAddress = 0;
+
+    Status = SystemDriverInstanceCheckInstance(u"ReserveDma", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == ArenaOffset)
+    {
+        LOG_ERROR(u"ReserveDma: offset output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *ArenaOffset)
+    {
+        LOG_ERROR(u"ReserveDma: offset output is not 0 on entry: %x", *ArenaOffset);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((SystemDriverVerbNone == Instance->ActiveVerb) || (SystemDriverVerbHandleInterrupt == Instance->ActiveVerb))
+    {
+        LOG_ERROR(u"ReserveDma: refused for instance %x inside verb %u", (UINT64)Instance, (UINT64)Instance->ActiveVerb);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance->DmaArena)
+    {
+        LOG_ERROR(u"ReserveDma: instance %x has no arena", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemDmaRegionGetInformation(Instance->DmaArena, &ArenaVirtualAddress, &ArenaDeviceAddress, &ArenaByteCount, &ReservedByteCount);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"ReserveDma: reading the arena of instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+    Status = SystemDmaRegionReserve(Instance->DmaArena, ByteCount, Alignment, &VirtualAddress, &DeviceAddress);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"ReserveDma: reserving %u bytes for instance %x failed with status %x", ByteCount, (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+    *ArenaOffset = DeviceAddress - ArenaDeviceAddress;
+
+Cleanup:
+    return Status;
+}
+
 STATUS API SystemDriverInstanceEnd(IN OUT SYSTEM_DRIVER_INSTANCE **Instance)
 {
     STATUS Status = E_OK;
@@ -620,6 +785,16 @@ static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instanc
         if (E_OK != DestroyStatus)
         {
             LOG_ERROR(u"Reclaim: destroying the heap of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
+            Status = E_NOT_OK;
+        }
+    }
+
+    if (NULL_PTR != Instance->DmaArena)
+    {
+        DestroyStatus = SystemDmaRegionDestroy(&Instance->DmaArena);
+        if (E_OK != DestroyStatus)
+        {
+            LOG_ERROR(u"Reclaim: destroying the DMA arena of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
             Status = E_NOT_OK;
         }
     }
