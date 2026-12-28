@@ -26,4 +26,14 @@
 STATUS API Acpi2FillSystemConfigurationTable(IN CONST UINT64 RootSystemDescriptonPointer,
                                         OUT SYSTEM_CONFIGURATION_TABLE *SystemConfigurationTable);
 
+/* E_NOT_FOUND past the last entry */
+STATUS API Acpi2GetMcfgEntry
+(
+    OUT PHYSICAL_ADDRESS *BaseAddress,
+    OUT UINT16 *SegmentGroup,
+    OUT UINT8 *FirstBus,
+    OUT UINT8 *LastBus,
+    IN UINT64 Index
+);
+
 #endif /* _ACPI2_H_PARSER_ */

@@ -50,6 +50,7 @@
 #include "pic.h"
 #include "port.h"
 #include "pcie_controller.h"
+#include "system_pcie.h"
 #include "uart.h"
 #include "exception_handler.h"
 #include "system_paging.h"
@@ -147,6 +148,47 @@ static STATUS API KernelDisplayInit(VOID)
     LOG_INFO(u"Screen console ready: %u x %u, framebuffer at %x", (UINT64)KernelVideoAdapter.Info.HorizontalResolution, (UINT64)KernelVideoAdapter.Info.VerticalResolution, FrameBufferAddress);
 
 Cleanup:
+    return Status;
+}
+
+static STATUS API KernelPcieInit(VOID)
+{
+    STATUS Status = E_OK;
+    UINT64 Index = 0;
+    UINT64 SegmentCount = 0;
+    PHYSICAL_ADDRESS BaseAddress = 0;
+    UINT16 SegmentGroup = 0;
+    UINT8 FirstBus = 0;
+    UINT8 LastBus = 0;
+
+    while (E_OK == Status)
+    {
+        BaseAddress = 0;
+        SegmentGroup = 0;
+        FirstBus = 0;
+        LastBus = 0;
+
+        Status = Acpi2GetMcfgEntry(&BaseAddress, &SegmentGroup, &FirstBus, &LastBus, Index);
+        if (E_OK == Status)
+        {
+            if (E_OK == SystemPcieSegmentAdd(BaseAddress, SegmentGroup, FirstBus, LastBus))
+            {
+                SegmentCount = SegmentCount + 1;
+            }
+            else
+            {
+                LOG_ERROR(u"PCIe goes on without segment %u, buses %u to %u", (UINT64)SegmentGroup, (UINT64)FirstBus, (UINT64)LastBus);
+            }
+
+            Index = Index + 1;
+        }
+    }
+
+    if ((E_NOT_FOUND == Status) && (0 != SegmentCount))
+    {
+        Status = E_OK;
+    }
+
     return Status;
 }
 
@@ -279,6 +321,11 @@ STATUS API HigherHafKernelEntry(VOID)
         while(1);
     }
 
+    if (E_OK != SystemPcieInit())
+    {
+        while(1);
+    }
+
     SystemVirtualMemoryGetKernelSpace(&KernelMemorySpace);
 
     if (E_OK != KernelDisplayInit())
@@ -303,6 +350,11 @@ STATUS API HigherHafKernelEntry(VOID)
     if (E_OK != SystemTimeInit(SystemConfigurationTable.HpetBaseAddress))
     {
         LOG_ERROR(u"No clock, a device that does not answer cannot be given up");
+    }
+
+    if (E_OK != KernelPcieInit())
+    {
+        LOG_ERROR(u"No PCIe configuration space, no device will be found");
     }
 
     LOG_INFO(u"ECAM base address: %x", SystemConfigurationTable.MemoryMappedConfigurationBaseAddress);
