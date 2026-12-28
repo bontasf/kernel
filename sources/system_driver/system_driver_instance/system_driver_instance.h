@@ -98,6 +98,8 @@ STATUS API SystemDriverInstanceReserveDma
 
 STATUS API SystemDriverInstanceCreateRequestBuffer(IN SYSTEM_DRIVER_INSTANCE *Instance, IN UINT64 ByteCount);
 
+STATUS API SystemDriverInstanceGetRequestBuffer(IN CONST SYSTEM_DRIVER_INSTANCE *Instance, OUT DRIVER_DMA_VIEW *Buffer);
+
 STATUS API SystemDriverInstanceEnd(IN OUT SYSTEM_DRIVER_INSTANCE **Instance);
 
 #endif /* _SYSTEM_DRIVER_INSTANCE_H_ */

@@ -50,6 +50,8 @@ STATUS API SystemBlockForgetUnits(IN UINT16 SlotIndex);
 
 STATUS API SystemBlockFindUnit(OUT RESOURCE_ID *Device, IN UINT16 SlotIndex, IN UINT32 Index);
 
-STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN RESOURCE_ID Device);
+STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN CONST RESOURCE_ID *Device);
+
+STATUS API SystemBlockRead(OUT VOID *Destination, IN CONST RESOURCE_ID *Device, IN UINT64 Lba, IN UINT32 SectorCount);
 
 #endif /* _SYSTEM_BLOCK_H_ */

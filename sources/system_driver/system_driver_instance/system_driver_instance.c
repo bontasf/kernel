@@ -682,6 +682,56 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemDriverInstanceGetRequestBuffer(IN CONST SYSTEM_DRIVER_INSTANCE *Instance, OUT DRIVER_DMA_VIEW *Buffer)
+{
+    STATUS Status = E_OK;
+    UINT64 ReservedByteCount = 0;
+
+    Status = SystemDriverInstanceCheckInstance(u"GetRequestBuffer", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Buffer)
+    {
+        LOG_ERROR(u"GetRequestBuffer: buffer output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 != Buffer->VirtualAddress) || (0 != Buffer->DeviceAddress) || (0 != Buffer->ByteCount))
+    {
+        LOG_ERROR(u"GetRequestBuffer: buffer output is not empty on entry: %x, %x, %u bytes", Buffer->VirtualAddress, Buffer->DeviceAddress, Buffer->ByteCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance->RequestBuffer)
+    {
+        LOG_ERROR(u"GetRequestBuffer: instance %x has no request buffer", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemDmaRegionGetInformation
+    (
+        Instance->RequestBuffer,
+        &Buffer->VirtualAddress,
+        &Buffer->DeviceAddress,
+        &Buffer->ByteCount,
+        &ReservedByteCount
+    );
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"GetRequestBuffer: reading the buffer of instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
 STATUS API SystemDriverInstanceEnd(IN OUT SYSTEM_DRIVER_INSTANCE **Instance)
 {
     STATUS Status = E_OK;

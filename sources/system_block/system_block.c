@@ -28,6 +28,7 @@
 #include "system_memory_types.h"
 #include "system_slab.h"
 #include "system_completion.h"
+#include "system_driver_slot.h"
 #include "system_time.h"
 #include "system_log.h"
 
@@ -37,11 +38,13 @@
 
 #define MODULE_TAG u"SYSTEM_BLOCK"
 
-/* A chosen value: what Linux gives a disk command */
 #define SYSTEM_BLOCK_REQUEST_TIME_LIMIT_NANOSECONDS (30ULL * 1000000000ULL)
 
 #define SYSTEM_BLOCK_DEVICE_SLOT_SHIFT              (48)
 #define SYSTEM_BLOCK_DEVICE_UNIT_SHIFT              (32)
+
+#define SYSTEM_BLOCK_DEVICE_SLOT_MASK               (0xFFFF000000000000)
+#define SYSTEM_BLOCK_DEVICE_UNIT_MASK               (0x0000FFFF00000000)
 
 #define SYSTEM_BLOCK_LAST_UNIT                      (0xFFFF)
 #define SYSTEM_BLOCK_LAST_GENERATION                (0xFFFFFFFF)
@@ -83,6 +86,28 @@ static STATUS API SystemBlockReadUnit(IN SYSTEM_DRIVER_INSTANCE *Instance, OUT B
 static STATUS API SystemBlockAddUnit(IN CONST BLOCK_UNIT_INFORMATION *Information, IN UINT16 SlotIndex, IN UINT32 Unit);
 
 static STATUS API SystemBlockCreateRequestBuffer(IN SYSTEM_DRIVER_INSTANCE *Instance, IN UINT64 LargestRequestByteCount, IN UINT64 LargestSectorByteCount);
+
+static STATUS API SystemBlockSubmitRead
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    IN UINT32 Unit,
+    IN UINT64 Lba,
+    IN UINT32 SectorCount,
+    IN CONST DRIVER_DMA_VIEW *Buffer,
+    IN UINT64 Tag
+);
+
+/* IsUnanswered: the driver still has the request and the buffer, so its instance has to end */
+static STATUS API SystemBlockReadPiece
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT BOOLEAN *IsUnanswered,
+    IN UINT32 Unit,
+    IN UINT64 Lba,
+    IN UINT32 SectorCount,
+    IN CONST DRIVER_DMA_VIEW *Buffer,
+    IN UINT64 TimeLimitNanoseconds
+);
 
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
@@ -357,7 +382,7 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN RESOURCE_ID Device)
+STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN CONST RESOURCE_ID *Device)
 {
     STATUS Status = E_OK;
     SYSTEM_BLOCK_UNIT **Link = NULL_PTR;
@@ -370,9 +395,9 @@ STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN RESOUR
         goto Cleanup;
     }
 
-    if (NULL_PTR == Information)
+    if ((NULL_PTR == Information) || (NULL_PTR == Device))
     {
-        LOG_ERROR(u"GetUnit: information output is NULL");
+        LOG_ERROR(u"GetUnit: information output or device is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -380,7 +405,7 @@ STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN RESOUR
     Link = &SystemBlockUnits;
     while ((NULL_PTR != *Link) && (NULL_PTR == FoundUnit))
     {
-        if (Device.Value == (*Link)->Device.Value)
+        if (Device->Value == (*Link)->Device.Value)
         {
             FoundUnit = *Link;
         }
@@ -390,7 +415,7 @@ STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN RESOUR
 
     if (NULL_PTR == FoundUnit)
     {
-        LOG_ERROR(u"GetUnit: %x is not a unit", Device.Value);
+        LOG_ERROR(u"GetUnit: %x is not a unit", Device->Value);
         Status = E_NOT_FOUND;
         goto Cleanup;
     }
@@ -398,6 +423,136 @@ STATUS API SystemBlockGetUnit(OUT BLOCK_UNIT_INFORMATION *Information, IN RESOUR
     MemoryCopy(Information, &FoundUnit->Information, sizeof(*Information));
 
 Cleanup:
+    return Status;
+}
+
+STATUS API SystemBlockRead(OUT VOID *Destination, IN CONST RESOURCE_ID *Device, IN UINT64 Lba, IN UINT32 SectorCount)
+{
+    STATUS Status = E_OK;
+    STATUS SlotStatus = E_OK;
+    UINT16 SlotIndex = 0;
+    UINT16 UnitIndex = 0;
+    SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
+    BLOCK_UNIT_INFORMATION Information;
+    DRIVER_DMA_VIEW Buffer;
+    UINT64 LargestPiece = 0;
+    UINT64 TimeLimit = 0;
+    UINT64 DoneCount = 0;
+    UINT64 Piece = 0;
+    BOOLEAN IsUnanswered = FALSE;
+
+    if (NULL_PTR == SystemBlockUnitRecordCache)
+    {
+        LOG_ERROR(u"Read: not initialized");
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if ((NULL_PTR == Destination) || (NULL_PTR == Device))
+    {
+        LOG_ERROR(u"Read: destination or device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == SectorCount)
+    {
+        LOG_ERROR(u"Read: sector count is 0");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    SlotIndex = (Device->Value & SYSTEM_BLOCK_DEVICE_SLOT_MASK) >> SYSTEM_BLOCK_DEVICE_SLOT_SHIFT;
+    UnitIndex = (Device->Value & SYSTEM_BLOCK_DEVICE_UNIT_MASK) >> SYSTEM_BLOCK_DEVICE_UNIT_SHIFT;
+
+    Status = SystemDriverSlotAcquire(&Instance, SlotIndex, InterfaceTypeBlockDevice);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Read: slot %u of device %x cannot serve, status %x", (UINT64)SlotIndex, Device->Value, Status);
+        goto Cleanup;
+    }
+
+    MemorySet(&Information, 0, sizeof(Information));
+    Status = SystemBlockGetUnit(&Information, Device);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Read: no information for device %x, status %x", Device->Value, Status);
+        goto Cleanup;
+    }
+
+    if ((Lba >= Information.SectorCount) || (SectorCount > (Information.SectorCount - Lba)))
+    {
+        LOG_ERROR(u"Read: %u sectors from %u do not lie inside the %u of device %x", (UINT64)SectorCount, Lba, Information.SectorCount, Device->Value);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    MemorySet(&Buffer, 0, sizeof(Buffer));
+    Status = SystemDriverInstanceGetRequestBuffer(Instance, &Buffer);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Read: no request buffer for device %x, status %x", Device->Value, Status);
+        goto Cleanup;
+    }
+
+    LargestPiece = Information.MaximumSectorsPerRequest;
+    if (LargestPiece > Buffer.ByteCount / Information.SectorByteCount)
+    {
+        LargestPiece = Buffer.ByteCount / Information.SectorByteCount;
+    }
+
+    TimeLimit = SYSTEM_BLOCK_REQUEST_TIME_LIMIT_NANOSECONDS;
+    if ((0 != Information.RequestTimeLimitNanoseconds) && (TimeLimit > Information.RequestTimeLimitNanoseconds))
+    {
+        TimeLimit = Information.RequestTimeLimitNanoseconds;
+    }
+
+    while ((E_OK == Status) && (DoneCount < SectorCount))
+    {
+        Piece = SectorCount - DoneCount;
+        if (Piece > LargestPiece)
+        {
+            Piece = LargestPiece;
+        }
+
+        Status = SystemBlockReadPiece(Instance, &IsUnanswered, UnitIndex, Lba + DoneCount, Piece, &Buffer, TimeLimit);
+        if (E_OK == Status)
+        {
+            MemoryCopy((UINT8 *)Destination + (DoneCount * Information.SectorByteCount), (VOID *)Buffer.VirtualAddress, Piece * Information.SectorByteCount);
+            DoneCount = DoneCount + Piece;
+        }
+    }
+
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"Read: device %x failed at sector %u with status %x", Device->Value, Lba + DoneCount, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    if (NULL_PTR != Instance)
+    {
+        SlotStatus = SystemDriverSlotRelease(SlotIndex, &Instance);
+        if (E_OK != SlotStatus)
+        {
+            LOG_ERROR(u"Read: releasing slot %u failed with status %x", (UINT64)SlotIndex, SlotStatus);
+            if (E_OK == Status)
+            {
+                Status = SlotStatus;
+            }
+        }
+    }
+
+    if (TRUE == IsUnanswered)
+    {
+        LOG_ERROR(u"Read: the driver of slot %u did not answer, its instance ends", (UINT64)SlotIndex);
+        SlotStatus = SystemDriverSlotEnd(SlotIndex);
+        if (E_OK != SlotStatus)
+        {
+            LOG_ERROR(u"Read: ending slot %u failed with status %x", (UINT64)SlotIndex, SlotStatus);
+        }
+    }
+
     return Status;
 }
 
@@ -434,18 +589,19 @@ static STATUS API SystemBlockIdentifyUnit(IN SYSTEM_DRIVER_INSTANCE *Instance, O
         goto Cleanup;
     }
 
-    Status = SystemBlockSubmitIdentify(Instance, Unit, Tag);
-    if (E_OK != Status)
-    {
-        goto Cleanup;
-    }
-
     Status = SystemTimeGetNanoseconds(&Nanoseconds);
     if (E_OK != Status)
     {
         LOG_ERROR(u"IdentifyUnit: reading the clock failed with status %x", Status);
         goto Cleanup;
     }
+
+    Status = SystemBlockSubmitIdentify(Instance, Unit, Tag);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
 
     Status = SystemCompletionWait(Completion, Result, Nanoseconds + SYSTEM_BLOCK_REQUEST_TIME_LIMIT_NANOSECONDS);
     if (E_OK != Status)
@@ -697,5 +853,162 @@ static STATUS API SystemBlockCreateRequestBuffer(IN SYSTEM_DRIVER_INSTANCE *Inst
     LOG_INFO(u"Request buffer: %u bytes, the largest request has %u", ByteCount, LargestRequestByteCount);
 
 Cleanup:
+    return Status;
+}
+
+static STATUS API SystemBlockSubmitRead
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    IN UINT32 Unit,
+    IN UINT64 Lba,
+    IN UINT32 SectorCount,
+    IN CONST DRIVER_DMA_VIEW *Buffer,
+    IN UINT64 Tag
+)
+{
+    STATUS Status = E_OK;
+    STATUS LeaveStatus = E_OK;
+    BOOLEAN IsEntered = FALSE;
+    VOID *Self = NULL_PTR;
+    CONST DRIVER_HEADER *Driver = NULL_PTR;
+
+    if ((NULL_PTR == Instance) || (NULL_PTR == Buffer))
+    {
+        LOG_ERROR(u"SubmitRead: instance or buffer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == SectorCount) || (0 == Tag))
+    {
+        LOG_ERROR(u"SubmitRead: sector count %u or tag %u is 0", (UINT64)SectorCount, Tag);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceEnter(Instance, SystemDriverVerbBlockSubmitRead, &Self, &Driver);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"SubmitRead: entering instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+    IsEntered = TRUE;
+
+    if (InterfaceTypeBlockDevice != Driver->InterfaceType)
+    {
+        LOG_ERROR(u"SubmitRead: %s is not a block driver", Driver->Name);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = ((CONST BLOCK_DEVICE *)Driver)->Operations.SubmitRead(Self, Unit, Lba, SectorCount, Buffer, Tag);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"SubmitRead: %s refused %u sectors from %u of unit %u, status %x", Driver->Name, (UINT64)SectorCount, Lba, (UINT64)Unit, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    if (TRUE == IsEntered)
+    {
+        LeaveStatus = SystemDriverInstanceLeave(Instance);
+        if (E_OK != LeaveStatus)
+        {
+            LOG_ERROR(u"SubmitRead: leaving instance %x failed with status %x", (UINT64)Instance, LeaveStatus);
+            if (E_OK == Status)
+            {
+                Status = LeaveStatus;
+            }
+        }
+    }
+
+    return Status;
+}
+
+static STATUS API SystemBlockReadPiece
+(
+    IN SYSTEM_DRIVER_INSTANCE *Instance,
+    OUT BOOLEAN *IsUnanswered,
+    IN UINT32 Unit,
+    IN UINT64 Lba,
+    IN UINT32 SectorCount,
+    IN CONST DRIVER_DMA_VIEW *Buffer,
+    IN UINT64 TimeLimitNanoseconds
+)
+{
+    STATUS Status = E_OK;
+    STATUS Result = E_OK;
+    STATUS RetireStatus = E_OK;
+    SYSTEM_COMPLETION *Completion = NULL_PTR;
+    UINT64 Tag = 0;
+    UINT64 Nanoseconds = 0;
+
+    if ((NULL_PTR == Instance) || (NULL_PTR == IsUnanswered) || (NULL_PTR == Buffer))
+    {
+        LOG_ERROR(u"ReadPiece: instance, unanswered output or buffer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (FALSE != *IsUnanswered)
+    {
+        LOG_ERROR(u"ReadPiece: unanswered output is not FALSE on entry");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == SectorCount) || (0 == TimeLimitNanoseconds))
+    {
+        LOG_ERROR(u"ReadPiece: sector count %u or time limit %u is 0", (UINT64)SectorCount, TimeLimitNanoseconds);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemCompletionCreate(&Completion, &Tag, Instance);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"ReadPiece: creating a completion for unit %u failed with status %x", (UINT64)Unit, Status);
+        goto Cleanup;
+    }
+
+    Status = SystemTimeGetNanoseconds(&Nanoseconds);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"ReadPiece: reading the clock failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = SystemBlockSubmitRead(Instance, Unit, Lba, SectorCount, Buffer, Tag);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemCompletionWait(Completion, &Result, Nanoseconds + TimeLimitNanoseconds);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"ReadPiece: waiting for unit %u failed with status %x", (UINT64)Unit, Status);
+        *IsUnanswered = TRUE;
+        goto Cleanup;
+    }
+
+    Status = Result;
+
+Cleanup:
+    if (NULL_PTR != Completion)
+    {
+        RetireStatus = SystemCompletionRetire(&Completion);
+        if (E_OK != RetireStatus)
+        {
+            LOG_ERROR(u"ReadPiece: retiring tag %u failed with status %x", Tag, RetireStatus);
+        }
+
+        if (E_OK == Status)
+        {
+            Status = RetireStatus;
+        }
+    }
+
     return Status;
 }
