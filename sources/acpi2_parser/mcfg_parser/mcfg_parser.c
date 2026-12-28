@@ -61,8 +61,6 @@ STATUS API McfgFillSystemConfigurationTable(IN CONST UINT64 MemoryMappedConfigur
         LOG_INFO(u"Pci Segment Group Number: 0x%x", Mcfg->Entries[EntryIndex].PciSegmentGroupNumber);
         LOG_INFO(u"Start Pci Number: 0x%x", Mcfg->Entries[EntryIndex].StartPciNumber);
         LOG_INFO(u"End Pci Number: 0x%x", Mcfg->Entries[EntryIndex].EndPciNumber);
-
-        SystemConfigurationTable->MemoryMappedConfigurationBaseAddress = Mcfg->Entries[EntryIndex].BaseAddress;
         ++EntryIndex;
     }
 

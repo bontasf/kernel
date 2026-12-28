@@ -49,7 +49,6 @@
 #include "system_keyboard_scan_codes.h"
 #include "pic.h"
 #include "port.h"
-#include "pcie_controller.h"
 #include "system_pcie.h"
 #include "uart.h"
 #include "exception_handler.h"
@@ -61,8 +60,6 @@
 extern const CHAR16 KEY_LAYOUY_MAP[NUMBER_OF_SYSTEM_KEY_CODES];
 
 static SYSTEM_CONFIGURATION_TABLE SystemConfigurationTable;
-static UINT64 NumberOfPCIeDevices;
-static PCIe_HEADER *PCIeDevices[32];
 
 static UINT64 RdtsPointer = 0;
 
@@ -186,7 +183,7 @@ static STATUS API KernelPcieInit(VOID)
 
     if ((E_NOT_FOUND == Status) && (0 != SegmentCount))
     {
-        Status = E_OK;
+        Status = SystemPcieEnumerate();
     }
 
     return Status;
@@ -336,7 +333,6 @@ STATUS API HigherHafKernelEntry(VOID)
     LOG_INFO(u"Welcome to BontaOS");
     LOG_INFO(u"Memory: frames, address spaces, slabs, virtual ranges and the heap are up");
 
-    VIRTUAL_ADDRESS PcieConfigurationAddress = 0;
     VIRTUAL_ADDRESS LocalApicAddress = 0;
     VIRTUAL_ADDRESS IoApicAddress = 0;
     UINT8 *Buffer = (UINT8 *)&SystemConfigurationTable;
@@ -354,15 +350,7 @@ STATUS API HigherHafKernelEntry(VOID)
 
     if (E_OK != KernelPcieInit())
     {
-        LOG_ERROR(u"No PCIe configuration space, no device will be found");
-    }
-
-    LOG_INFO(u"ECAM base address: %x", SystemConfigurationTable.MemoryMappedConfigurationBaseAddress);
-    LOG_INFO(u"Mapping ECAM Space");
-    if (E_OK != SystemDeviceMemoryMap(&PcieConfigurationAddress, SystemConfigurationTable.MemoryMappedConfigurationBaseAddress, 256ULL * 32ULL * 8ULL * SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))
-    {
-        LOG_ERROR(u"Mapping the PCIe configuration space failed");
-        while(1);
+        LOG_ERROR(u"PCIe enumeration failed, devices are missing");
     }
 
     if (E_OK != SystemDeviceMemoryMap(&LocalApicAddress, SystemConfigurationTable.LocalApicBaseAddress, SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))
@@ -375,17 +363,6 @@ STATUS API HigherHafKernelEntry(VOID)
     {
         LOG_ERROR(u"Mapping the IO APIC failed");
         while(1);
-    }
-
-    LOG_INFO(u"PCIe ECAM Space Mapped to %x", PcieConfigurationAddress);
-    PcieControllerInit(PcieConfigurationAddress);
-    PcieControllerGetDeviceList(PCIeDevices, &NumberOfPCIeDevices);
-
-    LOG_INFO(u"Found %d PCIe Devices", NumberOfPCIeDevices);
-    for (UINT64 i = 0; i < NumberOfPCIeDevices; ++i)
-    {
-        LOG_INFO(u"Class: 0x%x, Subclass: 0x%x, Programming Interface: 0x%x",
-                 PCIeDevices[i]->ClassCode, PCIeDevices[i]->SubclassCode, PCIeDevices[i]->ProgrammingInterface);
     }
 
     InterruptDescriptorTableSetISR(SYSTEM_CALL_INTERRUPT_VECTOR, (UINT64)SystemCallDispatcher, TYPE_ATTRIBUTES_SYSCALL);

@@ -54,7 +54,6 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/keyboard_controller \
 			   -Isources/keyboard_scan_code \
 			   -Isources/ps2_controller \
-			   -Isources/pcie_controller \
 			   -Isources/msr \
 			   -Isources/system_driver/system_driver_registry \
 			   -Isources/system_driver/system_driver_instance \
@@ -95,7 +94,6 @@ SOURCES = sources/kernel.c \
 		  sources/keyboard_scan_code/keyboard_scan_code_set_1.c \
 		  sources/keyboard_scan_code/keyboard_layout.c \
 		  sources/ps2_controller/ps2_controller.c \
-		  sources/pcie_controller/pcie_controller.c \
 		  sources/system_driver/system_driver_interface_check/system_driver_interface_check.c \
 		  sources/system_driver/system_driver_registry/system_driver_registry.c \
 		  sources/system_driver/system_driver_instance/system_driver_instance.c \
