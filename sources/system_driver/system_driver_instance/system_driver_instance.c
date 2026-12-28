@@ -72,6 +72,7 @@ typedef struct _SYSTEM_DRIVER_INSTANCE
     SYSTEM_HEAP *Heap;
     SYSTEM_DMA_REGION *DmaArena;
     BOOLEAN IsDma64Bit;
+    SYSTEM_DMA_REGION *RequestBuffer;
 } SYSTEM_DRIVER_INSTANCE;
 
 /***************************************************************************************************
@@ -640,6 +641,47 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemDriverInstanceCreateRequestBuffer(IN SYSTEM_DRIVER_INSTANCE *Instance, IN UINT64 ByteCount)
+{
+    STATUS Status = E_OK;
+    UINT64 RegionFlags = SYSTEM_DMA_REGION_FLAG_BELOW_4GIB;
+
+    Status = SystemDriverInstanceCheckInstance(u"CreateRequestBuffer", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (0 == ByteCount)
+    {
+        LOG_ERROR(u"CreateRequestBuffer: byte count is 0");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Instance->RequestBuffer)
+    {
+        LOG_ERROR(u"CreateRequestBuffer: instance %x already has a request buffer", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (TRUE == Instance->IsDma64Bit)
+    {
+        RegionFlags = 0;
+    }
+
+    Status = SystemDmaRegionCreate(&Instance->RequestBuffer, ByteCount, RegionFlags);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"CreateRequestBuffer: creating %u bytes for instance %x failed with status %x", ByteCount, (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    return Status;
+}
+
 STATUS API SystemDriverInstanceEnd(IN OUT SYSTEM_DRIVER_INSTANCE **Instance)
 {
     STATUS Status = E_OK;
@@ -795,6 +837,16 @@ static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instanc
         if (E_OK != DestroyStatus)
         {
             LOG_ERROR(u"Reclaim: destroying the DMA arena of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
+            Status = E_NOT_OK;
+        }
+    }
+
+    if (NULL_PTR != Instance->RequestBuffer)
+    {
+        DestroyStatus = SystemDmaRegionDestroy(&Instance->RequestBuffer);
+        if (E_OK != DestroyStatus)
+        {
+            LOG_ERROR(u"Reclaim: destroying the request buffer of window %u failed with status %x", Instance->WindowIndex, DestroyStatus);
             Status = E_NOT_OK;
         }
     }

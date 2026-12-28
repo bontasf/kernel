@@ -29,6 +29,7 @@
 #include "system_slab.h"
 #include "system_log.h"
 #include "system_driver_services.h"
+#include "system_block.h"
 
 /***************************************************************************************************
  *  DEFINES
@@ -71,7 +72,7 @@ static UINT16 SystemDriverSlotLastIndex = 0;
 
 static STATUS API SystemDriverSlotFind(IN CONST CHAR16 *FunctionName, IN UINT16 SlotIndex, OUT SYSTEM_DRIVER_SLOT **Slot);
 
-static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYSTEM_DRIVER_INSTANCE **Instance);
+static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYSTEM_DRIVER_INSTANCE **Instance, IN UINT16 SlotIndex);
 
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
@@ -201,7 +202,7 @@ STATUS API SystemDriverSlotCommit(IN UINT16 SlotIndex, IN CONST DRIVER_HEADER *D
         goto Cleanup;
     }
 
-    Status = SystemDriverSlotStart(Driver, &NewInstance);
+    Status = SystemDriverSlotStart(Driver, &NewInstance, SlotIndex);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Commit: starting %s for slot %u failed with status %x", Driver->Name, (UINT64)SlotIndex, Status);
@@ -343,6 +344,16 @@ STATUS API SystemDriverSlotEnd(IN UINT16 SlotIndex)
         goto Cleanup;
     }
 
+    if (InterfaceTypeBlockDevice == Slot->InterfaceType)
+    {
+        Status = SystemBlockForgetUnits(SlotIndex);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"End: forgetting the units of slot %u failed with status %x", (UINT64)SlotIndex, Status);
+            goto Cleanup;
+        }
+    }
+
 Cleanup:
     return Status;
 }
@@ -401,7 +412,7 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYSTEM_DRIVER_INSTANCE **Instance)
+static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYSTEM_DRIVER_INSTANCE **Instance, IN UINT16 SlotIndex)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *NewInstance = NULL_PTR;
@@ -409,6 +420,7 @@ static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYST
     DRIVER_CONTEXT DriverContext;
     CONST DRIVER_SERVICES_COMMON *CommonServices = NULL_PTR;
     CONST DEVICE_SERVICES *DeviceServices = NULL_PTR;
+    UINT32 UnitCount = 0;
 
     if ((NULL_PTR == Driver) || (NULL_PTR == Instance))
     {
@@ -467,6 +479,18 @@ static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYST
     {
         LOG_ERROR(u"Start: preparing the driver failed with status %x", Status);
         goto Cleanup;
+    }
+
+    if (InterfaceTypeBlockDevice == Driver->InterfaceType)
+    {
+        Status = SystemBlockIdentifyUnits(NewInstance, &UnitCount, SlotIndex);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: finding the units of slot %u failed with status %x", (UINT64)SlotIndex, Status);
+            goto Cleanup;
+        }
+
+        LOG_INFO(u"Slot %u: %u units", (UINT64)SlotIndex, (UINT64)UnitCount);
     }
 
     *Instance = NewInstance;
