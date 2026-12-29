@@ -26,6 +26,7 @@
 
 #include "platform_types.h"
 #include "driver_header.h"
+#include "system_device_context.h"
 #include "system_driver_instance.h"
 
 /***************************************************************************************************
@@ -34,7 +35,8 @@
 
 STATUS API SystemDriverSlotInit(VOID);
 
-STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYPE InterfaceType);
+/* Without a device for a component that has none, like a file system */
+STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYPE InterfaceType, IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device);
 
 STATUS API SystemDriverSlotCommit(IN UINT16 SlotIndex, IN CONST DRIVER_HEADER *Driver);
 

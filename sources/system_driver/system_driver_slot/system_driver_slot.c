@@ -51,6 +51,7 @@ typedef struct _SYSTEM_DRIVER_SLOT
     UINT16 SlotIndex;
     BOOLEAN IsQuarantined;
     DRIVER_INTERFACE_TYPE InterfaceType;
+    SYSTEM_DEVICE_CONTEXT *Device;
     SYSTEM_DRIVER_INSTANCE *Instance;
     UINT64 CallerCount;
 } SYSTEM_DRIVER_SLOT;
@@ -72,7 +73,13 @@ static UINT16 SystemDriverSlotLastIndex = 0;
 
 static STATUS API SystemDriverSlotFind(IN CONST CHAR16 *FunctionName, IN UINT16 SlotIndex, OUT SYSTEM_DRIVER_SLOT **Slot);
 
-static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYSTEM_DRIVER_INSTANCE **Instance, IN UINT16 SlotIndex);
+static STATUS API SystemDriverSlotStart
+(
+    IN CONST DRIVER_HEADER *Driver,
+    OUT SYSTEM_DRIVER_INSTANCE **Instance,
+    IN UINT16 SlotIndex,
+    IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device
+);
 
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
@@ -108,10 +115,12 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYPE InterfaceType)
+STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYPE InterfaceType, IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_SLOT *Slot = NULL_PTR;
+    SYSTEM_DRIVER_SLOT *CurrentSlot = NULL_PTR;
+    SYSTEM_DEVICE_CONTEXT_INFORMATION Information;
 
     if (NULL_PTR == SystemDriverSlotRecordCache)
     {
@@ -141,6 +150,34 @@ STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYP
         goto Cleanup;
     }
 
+    if (NULL_PTR != Device)
+    {
+        MemorySet(&Information, 0, sizeof(Information));
+        Status = SystemDeviceContextGetInformation(Device, &Information);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Create: reading device %x failed with status %x", (UINT64)Device, Status);
+            goto Cleanup;
+        }
+
+        CurrentSlot = SystemDriverSlots;
+        while ((NULL_PTR != CurrentSlot) && (E_OK == Status))
+        {
+            if (CurrentSlot->Device == Device)
+            {
+                LOG_ERROR(u"Create: device %x already belongs to slot %u", (UINT64)Device, (UINT64)CurrentSlot->SlotIndex);
+                Status = E_BUSY;
+            }
+
+            CurrentSlot = CurrentSlot->Next;
+        }
+    }
+
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
     if (SYSTEM_DRIVER_SLOT_LAST_INDEX == SystemDriverSlotLastIndex)
     {
         LOG_ERROR(u"Create: all %u slot numbers are used", (UINT64)SYSTEM_DRIVER_SLOT_LAST_INDEX);
@@ -159,6 +196,7 @@ STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYP
     SystemDriverSlotLastIndex = SystemDriverSlotLastIndex + 1;
     Slot->SlotIndex = SystemDriverSlotLastIndex;
     Slot->InterfaceType = InterfaceType;
+    Slot->Device = Device;
 
     Slot->Next = SystemDriverSlots;
     SystemDriverSlots = Slot;
@@ -202,7 +240,14 @@ STATUS API SystemDriverSlotCommit(IN UINT16 SlotIndex, IN CONST DRIVER_HEADER *D
         goto Cleanup;
     }
 
-    Status = SystemDriverSlotStart(Driver, &NewInstance, SlotIndex);
+    if ((HandoffNone != Driver->Handoff) != (NULL_PTR != Slot->Device))
+    {
+        LOG_ERROR(u"Commit: %s has handoff class %u, slot %u has device %x", Driver->Name, (UINT64)Driver->Handoff, (UINT64)SlotIndex, (UINT64)Slot->Device);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverSlotStart(Driver, &NewInstance, SlotIndex, Slot->Device);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Commit: starting %s for slot %u failed with status %x", Driver->Name, (UINT64)SlotIndex, Status);
@@ -412,15 +457,23 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYSTEM_DRIVER_INSTANCE **Instance, IN UINT16 SlotIndex)
+static STATUS API SystemDriverSlotStart
+(
+    IN CONST DRIVER_HEADER *Driver,
+    OUT SYSTEM_DRIVER_INSTANCE **Instance,
+    IN UINT16 SlotIndex,
+    IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device
+)
 {
     STATUS Status = E_OK;
+    STATUS UndoStatus = E_OK;
     SYSTEM_DRIVER_INSTANCE *NewInstance = NULL_PTR;
     DRIVER_CONFIGURATION DriverConfiguration;
     DRIVER_CONTEXT DriverContext;
     CONST DRIVER_SERVICES_COMMON *CommonServices = NULL_PTR;
     CONST DEVICE_SERVICES *DeviceServices = NULL_PTR;
     UINT32 UnitCount = 0;
+    SYSTEM_DEVICE_CONTEXT_INFORMATION Information;
 
     if ((NULL_PTR == Driver) || (NULL_PTR == Instance))
     {
@@ -474,11 +527,51 @@ static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYST
     DriverConfiguration.CommonServices = CommonServices;
     DriverConfiguration.DeviceServices = DeviceServices;
 
+    if (NULL_PTR != Device)
+    {
+        MemorySet(&Information, 0, sizeof(Information));
+        Status = SystemDeviceContextGetInformation(Device, &Information);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: reading device %x failed with status %x", (UINT64)Device, Status);
+            goto Cleanup;
+        }
+
+        MemoryCopy
+        (
+            &DriverConfiguration.BaseAddressRegisters,
+            &Information.BaseAddressRegisters,
+            sizeof(DriverConfiguration.BaseAddressRegisters)
+        );
+        MemoryCopy
+        (
+            &DriverConfiguration.BaseAddressRegisterByteCounts,
+            &Information.BaseAddressRegisterByteCounts,
+            sizeof(DriverConfiguration.BaseAddressRegisterByteCounts)
+        );
+        MemoryCopy
+        (
+            &DriverConfiguration.Shared,
+            &Information.Shared,
+            sizeof(DriverConfiguration.Shared)
+        );
+    }
+
     Status = SystemDriverInstancePrepare(NewInstance, &DriverConfiguration);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Start: preparing the driver failed with status %x", Status);
         goto Cleanup;
+    }
+
+    if (NULL_PTR != Device)
+    {
+        Status = SystemDriverInstanceAttachDevice(NewInstance, Device);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: attaching device %x failed with status %x", (UINT64)Device, Status);
+            goto Cleanup;
+        }
     }
 
     if (InterfaceTypeBlockDevice == Driver->InterfaceType)
@@ -500,7 +593,11 @@ Cleanup:
     {
         if (NULL_PTR != NewInstance)
         {
-            (VOID) SystemDriverInstanceEnd(&NewInstance);
+            UndoStatus = SystemDriverInstanceEnd(&NewInstance);
+            if (E_OK != UndoStatus)
+            {
+                LOG_ERROR(u"Start: ending instance %x failed with status %x", (UINT64)NewInstance, UndoStatus);
+            }
         }
     }
 

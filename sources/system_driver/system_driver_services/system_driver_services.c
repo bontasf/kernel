@@ -323,9 +323,19 @@ Cleanup:
 
 static STATUS API SystemDriverServicesDeviceEnableDma(IN DRIVER_CONTEXT Context)
 {
-    LOG_ERROR(u"DeviceEnableDma: context %x has no device, device contexts do not exist yet", Context.Value);
+    STATUS Status = E_OK;
+    SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
 
-    return E_NOT_SUPPORTED;
+    Status = SystemDriverInstanceFromContext(&Instance, Context);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceEnableDma(Instance);
+
+Cleanup:
+    return Status;
 }
 
 static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN DRIVER_CONTEXT Context, OUT SYSTEM_HEAP **Heap)

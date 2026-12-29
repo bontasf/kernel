@@ -73,6 +73,9 @@ typedef struct _SYSTEM_DRIVER_INSTANCE
     SYSTEM_DMA_REGION *DmaArena;
     BOOLEAN IsDma64Bit;
     SYSTEM_DMA_REGION *RequestBuffer;
+
+    /* Set while the instance may have DMA running */
+    SYSTEM_DEVICE_CONTEXT *Device;
 } SYSTEM_DRIVER_INSTANCE;
 
 /***************************************************************************************************
@@ -135,6 +138,7 @@ Cleanup:
 STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN CONST DRIVER_HEADER *Driver)
 {
     STATUS Status = E_OK;
+    STATUS UndoStatus = E_OK;
     BOOLEAN NeedsReclaim = FALSE;
     UINT64 WindowIndex = 0;
     VIRTUAL_ADDRESS WindowAddress = 0;
@@ -185,7 +189,11 @@ STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN 
     if (E_OK != Status)
     {
         LOG_ERROR(u"Create: no window for a new instance, status %x", Status);
-        (VOID) SystemSlabFree(SystemDriverInstanceRecordCache, (VOID **)&NewInstance);
+        UndoStatus = SystemSlabFree(SystemDriverInstanceRecordCache, (VOID **)&NewInstance);
+        if (E_OK != UndoStatus)
+        {
+            LOG_ERROR(u"Create: freeing the instance record failed with status %x", UndoStatus);
+        }
         goto Cleanup;
     }
 
@@ -243,7 +251,11 @@ Cleanup:
 
     if ((E_OK != Status) && (TRUE == NeedsReclaim))
     {
-        (VOID) SystemDriverInstanceReclaim(NewInstance);
+        UndoStatus = SystemDriverInstanceReclaim(NewInstance);
+        if (E_OK != UndoStatus)
+        {
+            LOG_ERROR(u"Create: reclaiming instance %x failed with status %x", (UINT64)NewInstance, UndoStatus);
+        }
     }
 
     return Status;
@@ -252,6 +264,8 @@ Cleanup:
 STATUS API SystemDriverInstancePrepare(IN SYSTEM_DRIVER_INSTANCE *Instance, IN CONST DRIVER_CONFIGURATION *Configuration)
 {
     STATUS Status = E_OK;
+    STATUS LeaveStatus = E_OK;
+    BOOLEAN IsEntered = FALSE;
     VOID *Self = NULL_PTR;
     VOID *NewSelf = NULL_PTR;
     CONST DRIVER_HEADER *Driver = NULL_PTR;
@@ -281,11 +295,12 @@ STATUS API SystemDriverInstancePrepare(IN SYSTEM_DRIVER_INSTANCE *Instance, IN C
     Status = SystemDriverInstanceEnter(Instance, SystemDriverVerbPrepare, &Self, &Driver);
     if (E_OK != Status)
     {
+        LOG_ERROR(u"Prepare: entering instance %x failed with status %x", (UINT64)Instance, Status);
         goto Cleanup;
     }
+    IsEntered = TRUE;
 
     Status = Driver->Prepare(&NewSelf, Configuration);
-    (VOID) SystemDriverInstanceLeave(Instance);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Prepare: the driver of instance %x failed with status %x", (UINT64)Instance, Status);
@@ -302,6 +317,127 @@ STATUS API SystemDriverInstancePrepare(IN SYSTEM_DRIVER_INSTANCE *Instance, IN C
     }
 
     Instance->Self = NewSelf;
+
+Cleanup:
+    if (TRUE == IsEntered)
+    {
+        LeaveStatus = SystemDriverInstanceLeave(Instance);
+        if (E_OK != LeaveStatus)
+        {
+            LOG_ERROR(u"Prepare: leaving instance %x failed with status %x", (UINT64)Instance, LeaveStatus);
+            if (E_OK == Status)
+            {
+                Status = LeaveStatus;
+            }
+        }
+    }
+    return Status;
+}
+
+STATUS API SystemDriverInstanceAttachDevice(IN SYSTEM_DRIVER_INSTANCE *Instance, IN SYSTEM_DEVICE_CONTEXT *Device)
+{
+    STATUS Status = E_OK;
+    STATUS LeaveStatus = E_OK;
+    VOID *Self = NULL_PTR;
+    CONST DRIVER_HEADER *Driver = NULL_PTR;
+    BOOLEAN IsEntered = FALSE;
+
+    Status = SystemDriverInstanceCheckInstance(u"AttachDevice", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"AttachDevice: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Instance->Device)
+    {
+        LOG_ERROR(u"AttachDevice: instance %x already has device %x", (UINT64)Instance, (UINT64)Instance->Device);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance->Descriptor.Header.AttachDevice)
+    {
+        LOG_ERROR(u"AttachDevice: the driver of instance %x takes no device", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemDeviceContextCutOff(Device);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"AttachDevice: cutting device %x off failed with status %x", (UINT64)Device, Status);
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceEnter(Instance, SystemDriverVerbAttachDevice, &Self, &Driver);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"AttachDevice: entering instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+    IsEntered = TRUE;
+
+    Instance->Device = Device;
+    Status = Driver->AttachDevice(Self);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"AttachDevice: the driver of instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
+
+Cleanup:
+    if (TRUE == IsEntered)
+    {
+        LeaveStatus = SystemDriverInstanceLeave(Instance);
+        if (E_OK != LeaveStatus)
+        {
+            LOG_ERROR(u"AttachDevice: leaving instance %x failed with status %x", (UINT64)Instance, LeaveStatus);
+            if (E_OK == Status)
+            {
+                Status = LeaveStatus;
+            }
+        }
+    }
+    return Status;
+}
+
+STATUS API SystemDriverInstanceEnableDma(IN SYSTEM_DRIVER_INSTANCE *Instance)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemDriverInstanceCheckInstance(u"EnableDma", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (SystemDriverVerbAttachDevice != Instance->ActiveVerb)
+    {
+        LOG_ERROR(u"EnableDma: refused for instance %x inside verb %u, only AttachDevice may ask", (UINT64)Instance, (UINT64)Instance->ActiveVerb);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance->Device)
+    {
+        LOG_ERROR(u"EnableDma: instance %x has no device", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemDeviceContextEnableDma(Instance->Device);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"EnableDma: turning DMA on for instance %x failed with status %x", (UINT64)Instance, Status);
+        goto Cleanup;
+    }
 
 Cleanup:
     return Status;
@@ -870,6 +1006,17 @@ static STATUS API SystemDriverInstanceReclaim(IN SYSTEM_DRIVER_INSTANCE *Instanc
     }
 
     Instance->IsEnding = TRUE;
+
+    if (NULL_PTR != Instance->Device)
+    {
+        Status = SystemDeviceContextCutOff(Instance->Device);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Reclaim: device %x is not cut off, all memory of window %u is kept", (UINT64)Instance->Device, Instance->WindowIndex);
+            goto Cleanup;
+        }
+        Instance->Device = NULL_PTR;
+    }
 
     if (NULL_PTR != Instance->Heap)
     {

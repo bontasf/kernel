@@ -26,6 +26,7 @@
 
 #include "platform_types.h"
 #include "driver_header.h"
+#include "system_device_context.h"
 #include "system_heap.h"
 
 /***************************************************************************************************
@@ -58,6 +59,12 @@ STATUS API SystemDriverInstanceInit(VOID);
 STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN CONST DRIVER_HEADER *Driver);
 
 STATUS API SystemDriverInstancePrepare(IN SYSTEM_DRIVER_INSTANCE *Instance, IN CONST DRIVER_CONFIGURATION *Configuration);
+
+/* From here on the instance owns the device; it is cut off first */
+STATUS API SystemDriverInstanceAttachDevice(IN SYSTEM_DRIVER_INSTANCE *Instance, IN SYSTEM_DEVICE_CONTEXT *Device);
+
+/* Only inside AttachDevice */
+STATUS API SystemDriverInstanceEnableDma(IN SYSTEM_DRIVER_INSTANCE *Instance);
 
 STATUS API SystemDriverInstanceEnter
 (
