@@ -458,7 +458,7 @@ STATUS API SystemDriverInstanceGetInformation
 
     if (NULL_PTR != Context)
     {
-        Context->Value = Instance->Context.Value;
+        MemoryCopy(Context, &Instance->Context, sizeof(*Context));
     }
 
     if (NULL_PTR != Heap)

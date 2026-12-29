@@ -149,7 +149,7 @@ STATUS API SystemCompletionCreate(OUT SYSTEM_COMPLETION **Completion, OUT UINT64
     SystemCompletionLastTag = SystemCompletionLastTag + 1;
 
     NewCompletion->Tag = SystemCompletionLastTag;
-    NewCompletion->OwnerContext.Value = OwnerContext.Value;
+    MemoryCopy(&NewCompletion->OwnerContext, &OwnerContext, sizeof(NewCompletion->OwnerContext));
     NewCompletion->IsPosted = FALSE;
 
     NewCompletion->Next = SystemCompletions;

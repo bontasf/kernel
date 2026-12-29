@@ -470,7 +470,7 @@ static STATUS API SystemDriverSlotStart(IN CONST DRIVER_HEADER *Driver, OUT SYST
 
     MemorySet(&DriverConfiguration, 0, sizeof(DriverConfiguration));
     DriverConfiguration.StructSize = sizeof(DriverConfiguration);
-    DriverConfiguration.Context.Value = DriverContext.Value;
+    MemoryCopy(&DriverConfiguration.Context, &DriverContext, sizeof(DriverConfiguration.Context));
     DriverConfiguration.CommonServices = CommonServices;
     DriverConfiguration.DeviceServices = DeviceServices;
 
