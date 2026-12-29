@@ -50,6 +50,7 @@
 #include "pic.h"
 #include "port.h"
 #include "system_pcie.h"
+#include "system_device_context.h"
 #include "uart.h"
 #include "exception_handler.h"
 #include "system_paging.h"
@@ -319,6 +320,11 @@ STATUS API HigherHafKernelEntry(VOID)
     }
 
     if (E_OK != SystemPcieInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemDeviceContextInit())
     {
         while(1);
     }
