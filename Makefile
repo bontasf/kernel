@@ -16,7 +16,7 @@
 # along with BontaOS.  If not, see <https://www.gnu.org/licenses/>.
 
 .POSIX:
-.PHONY: build clean
+.PHONY: build clean always
 
 COMPILER ?= llvm
 
@@ -63,6 +63,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_block \
 			   -Isources/system_pcie \
 			   -Isources/system_device_context \
+			   -Isources/system_storage_manager \
                -I../bootloader/sources \
 			   -I../platform \
 			   -I../driver_interface \
@@ -104,6 +105,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_block/system_block.c \
 		  sources/system_pcie/system_pcie.c \
 		  sources/system_device_context/system_device_context.c \
+		  sources/system_storage_manager/system_storage_manager.c \
 		  sources/local_apic/local_apic.c \
 		  sources/io_apic/io_apic.c \
 		  sources/uart/uart.c \
@@ -123,6 +125,8 @@ OUTPUT_DIRECTORY = out/$(COMPILER)
 OBJECTS = $(patsubst %.c,$(OUTPUT_DIRECTORY)/%.o,$(subst ../,shared/,$(SOURCES)))
 DEPENDENCIES = $(OBJECTS:.o=.d)
 
+DRIVER_OBJECTS = ../drivers/ahci_driver/out/$(COMPILER)/ahci_driver.o
+
 BUILD_TARGET = Kernel.bin
 LINK_TARGET = $(OUTPUT_DIRECTORY)/$(BUILD_TARGET)
 
@@ -130,8 +134,12 @@ build: $(LINK_TARGET)
 	mkdir -p build
 	cp $(LINK_TARGET) build/$(BUILD_TARGET)
 
-$(LINK_TARGET): $(OBJECTS) toolchain/kernel.ld
-	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)
+$(LINK_TARGET): $(OBJECTS) $(DRIVER_OBJECTS) toolchain/kernel.ld
+	$(LD) $(LDFLAGS) -o $@ $(OBJECTS) $(DRIVER_OBJECTS)
+
+# The driver's own Makefile knows whether something changed
+$(DRIVER_OBJECTS): always
+	$(MAKE) -C ../drivers/$(basename $(@F)) build COMPILER=$(COMPILER)
 
 $(OBJECTS): toolchain/$(COMPILER).mk
 

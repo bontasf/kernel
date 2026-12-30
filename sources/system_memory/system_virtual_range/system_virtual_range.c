@@ -455,13 +455,6 @@ STATUS API SystemVirtualRangeGetPageCount
         goto Cleanup;
     }
 
-    if (0 != *PageCount)
-    {
-        LOG_ERROR(u"GetPageCount: page count output is not 0 on entry: %u", *PageCount);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     if ((0 == Address) || (0 != (Address % SYSTEM_MEMORY_PAGE_SIZE)))
     {
         Status = E_NOT_FOUND;
@@ -533,13 +526,6 @@ STATUS API SystemVirtualRangeFindContaining
         goto Cleanup;
     }
 
-    if (0 != *PageCount)
-    {
-        LOG_ERROR(u"FindContaining: page count output is not 0 on entry: %u", *PageCount);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     CurrentRange = Region->Ranges;
     while ((NULL_PTR != CurrentRange) && (NULL_PTR == FoundRange))
     {
@@ -603,13 +589,6 @@ STATUS API SystemVirtualRangeFindNextLive
     if (NULL_PTR == PageCount)
     {
         LOG_ERROR(u"FindNextLive: page count output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 != *PageCount)
-    {
-        LOG_ERROR(u"FindNextLive: page count output is not 0 on entry: %u", *PageCount);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

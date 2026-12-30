@@ -424,23 +424,9 @@ STATUS API SystemDmaRegionGetInformation
         goto Cleanup;
     }
 
-    if (0 != *ByteCount)
-    {
-        LOG_ERROR(u"GetInformation: byte count output is not 0 on entry: %u", *ByteCount);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     if (NULL_PTR == ReservedByteCount)
     {
         LOG_ERROR(u"GetInformation: reserved byte count output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 != *ReservedByteCount)
-    {
-        LOG_ERROR(u"GetInformation: reserved byte count output is not 0 on entry: %u", *ReservedByteCount);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

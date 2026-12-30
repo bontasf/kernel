@@ -124,9 +124,9 @@ STATUS API SystemCompletionCreate(OUT SYSTEM_COMPLETION **Completion, OUT UINT64
         goto Cleanup;
     }
 
-    if ((NULL_PTR != *Completion) || (0 != *Tag))
+    if (NULL_PTR != *Completion)
     {
-        LOG_ERROR(u"Create: completion %x or tag output %u is not empty on entry", (UINT64)*Completion, *Tag);
+        LOG_ERROR(u"Create: completion output is not NULL on entry: %x", (UINT64)*Completion);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -236,13 +236,6 @@ STATUS API SystemCompletionWait(IN SYSTEM_COMPLETION *Completion, OUT STATUS *Re
     if (NULL_PTR == Result)
     {
         LOG_ERROR(u"Wait: result output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (E_OK != *Result)
-    {
-        LOG_ERROR(u"Wait: result output is not E_OK on entry: %x", *Result);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

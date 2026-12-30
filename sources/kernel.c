@@ -51,12 +51,17 @@
 #include "port.h"
 #include "system_pcie.h"
 #include "system_device_context.h"
+#include "system_storage_manager.h"
 #include "uart.h"
 #include "exception_handler.h"
 #include "system_paging.h"
 #include "system_memory_bootstrap_setup.h"
 
 #define MODULE_TAG u"KERNEL"
+
+/* The header of a GUID partition table lies in sector 1 and begins with "EFI PART" */
+#define KERNEL_DISK_TEXT_SECTOR (1)
+#define KERNEL_DISK_TEXT_LENGTH (8)
 
 extern const CHAR16 KEY_LAYOUY_MAP[NUMBER_OF_SYSTEM_KEY_CODES];
 
@@ -162,9 +167,6 @@ static STATUS API KernelPcieInit(VOID)
     while (E_OK == Status)
     {
         BaseAddress = 0;
-        SegmentGroup = 0;
-        FirstBus = 0;
-        LastBus = 0;
 
         Status = Acpi2GetMcfgEntry(&BaseAddress, &SegmentGroup, &FirstBus, &LastBus, Index);
         if (E_OK == Status)
@@ -185,6 +187,66 @@ static STATUS API KernelPcieInit(VOID)
     if ((E_NOT_FOUND == Status) && (0 != SegmentCount))
     {
         Status = SystemPcieEnumerate();
+    }
+
+    return Status;
+}
+
+/* Shows that the whole path down to the disk works */
+static STATUS API KernelPrintDiskText(VOID)
+{
+    STATUS Status = E_OK;
+    STATUS FreeStatus = E_OK;
+    RESOURCE_ID Disk;
+    BLOCK_UNIT_INFORMATION Information;
+    UINT8 *Sector = NULL_PTR;
+    CHAR16 Text[KERNEL_DISK_TEXT_LENGTH + 1];
+
+    MemorySet(&Disk, 0, sizeof(Disk));
+    MemorySet(&Information, 0, sizeof(Information));
+    Status = SystemStorageManagerGetUnit(&Disk, &Information, 0);
+    if (E_NOT_FOUND == Status)
+    {
+        LOG_INFO(u"No disk to read from");
+        Status = E_OK;
+        goto Cleanup;
+    }
+
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintDiskText: finding disk 0 failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    Status = SystemHeapAllocate((VOID **)&Sector, Information.SectorByteCount);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintDiskText: no memory for a sector of %u bytes, status %x", (UINT64)Information.SectorByteCount, Status);
+        goto Cleanup;
+    }
+
+    Status = SystemBlockRead(Sector, &Disk, KERNEL_DISK_TEXT_SECTOR, 1);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintDiskText: reading sector %u failed with status %x", (UINT64)KERNEL_DISK_TEXT_SECTOR, Status);
+        goto Cleanup;
+    }
+
+    Char8ToChar16((CONST CHAR8 *)Sector, Text, KERNEL_DISK_TEXT_LENGTH);
+    LOG_INFO(u"Disk 0, sector %u: \"%s\"", (UINT64)KERNEL_DISK_TEXT_SECTOR, Text);
+
+Cleanup:
+    if (NULL_PTR != Sector)
+    {
+        FreeStatus = SystemHeapFree((VOID **)&Sector);
+        if (E_OK != FreeStatus)
+        {
+            LOG_ERROR(u"PrintDiskText: freeing the sector failed with status %x", FreeStatus);
+            if (E_OK == Status)
+            {
+                Status = FreeStatus;
+            }
+        }
     }
 
     return Status;
@@ -329,6 +391,11 @@ STATUS API HigherHafKernelEntry(VOID)
         while(1);
     }
 
+    if (E_OK != SystemStorageManagerInit())
+    {
+        while(1);
+    }
+
     SystemVirtualMemoryGetKernelSpace(&KernelMemorySpace);
 
     if (E_OK != KernelDisplayInit())
@@ -357,6 +424,16 @@ STATUS API HigherHafKernelEntry(VOID)
     if (E_OK != KernelPcieInit())
     {
         LOG_ERROR(u"PCIe enumeration failed, devices are missing");
+    }
+
+    if (E_OK != SystemStorageManagerStart())
+    {
+        LOG_ERROR(u"Not every disk controller started, disks are missing");
+    }
+
+    if (E_OK != KernelPrintDiskText())
+    {
+        LOG_ERROR(u"Reading from the first disk failed");
     }
 
     if (E_OK != SystemDeviceMemoryMap(&LocalApicAddress, SystemConfigurationTable.LocalApicBaseAddress, SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))

@@ -490,13 +490,6 @@ STATUS API SystemPhysicalMemoryGetBlockPageCount
         goto Cleanup;
     }
 
-    if (0 != *PageCount)
-    {
-        LOG_ERROR(u"GetBlockPageCount: page count output is not 0 on entry: %u", *PageCount);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     Status = SystemPhysicalMemoryCheckAllocatedBlock(u"GetBlockPageCount", PhysicalAddress, &PageIndex);
     if (E_OK != Status)
     {

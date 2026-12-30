@@ -171,13 +171,6 @@ STATUS API SystemBlockIdentifyUnits(IN SYSTEM_DRIVER_INSTANCE *Instance, OUT UIN
         goto Cleanup;
     }
 
-    if (0 != *UnitCount)
-    {
-        LOG_ERROR(u"IdentifyUnits: unit count output is not 0 on entry: %u", (UINT64)*UnitCount);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     if (0 == SlotIndex)
     {
         LOG_ERROR(u"IdentifyUnits: slot 0 does not exist");
@@ -195,7 +188,6 @@ STATUS API SystemBlockIdentifyUnits(IN SYSTEM_DRIVER_INSTANCE *Instance, OUT UIN
         }
         else
         {
-            Result = E_OK;
             Status = SystemBlockIdentifyUnit(Instance, &Result, UnitIndex);
             if (E_OK == Status)
             {
@@ -341,13 +333,6 @@ STATUS API SystemBlockFindUnit(OUT RESOURCE_ID *Device, IN UINT16 SlotIndex, IN 
     if (NULL_PTR == Device)
     {
         LOG_ERROR(u"FindUnit: device output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 != Device->Value)
-    {
-        LOG_ERROR(u"FindUnit: device output is not 0 on entry: %x", Device->Value);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -571,13 +556,6 @@ static STATUS API SystemBlockIdentifyUnit(IN SYSTEM_DRIVER_INSTANCE *Instance, O
     if ((NULL_PTR == Instance) || (NULL_PTR == Result))
     {
         LOG_ERROR(u"IdentifyUnit: instance or result output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (E_OK != *Result)
-    {
-        LOG_ERROR(u"IdentifyUnit: result output is not E_OK on entry: %x", *Result);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -951,13 +929,7 @@ static STATUS API SystemBlockReadPiece
         goto Cleanup;
     }
 
-    if (FALSE != *IsUnanswered)
-    {
-        LOG_ERROR(u"ReadPiece: unanswered output is not FALSE on entry");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
+    *IsUnanswered = FALSE;
     if ((0 == SectorCount) || (0 == TimeLimitNanoseconds))
     {
         LOG_ERROR(u"ReadPiece: sector count %u or time limit %u is 0", (UINT64)SectorCount, TimeLimitNanoseconds);

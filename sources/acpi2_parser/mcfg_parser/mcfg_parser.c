@@ -86,9 +86,9 @@ STATUS API Acpi2GetMcfgEntry
         goto Cleanup;
     }
 
-    if ((0 != *BaseAddress) || (0 != *SegmentGroup) || (0 != *FirstBus) || (0 != *LastBus))
+    if (0 != *BaseAddress)
     {
-        LOG_ERROR(u"GetMcfgEntry: an output is not 0 on entry: %x, %u, %u, %u", *BaseAddress, (UINT64)*SegmentGroup, (UINT64)*FirstBus, (UINT64)*LastBus);
+        LOG_ERROR(u"GetMcfgEntry: base address output is not 0 on entry: %x", *BaseAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -99,7 +99,6 @@ STATUS API Acpi2GetMcfgEntry
         goto Cleanup;
     }
 
-    EntryCount = 0;
     if (McfgTable->Header.Length > sizeof(*McfgTable))
     {
         EntryCount = (McfgTable->Header.Length - sizeof(*McfgTable)) / sizeof(McfgTable->Entries[0]);

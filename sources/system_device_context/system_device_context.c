@@ -36,6 +36,8 @@
 
 #define MODULE_TAG u"SYSTEM_DEVICE_CONTEXT"
 
+#define SYSTEM_DEVICE_CONTEXT_BASE_ADDRESS_REGISTER_BYTE_COUNT (4)
+
 #define SYSTEM_DEVICE_CONTEXT_COMMAND_OFFSET                (0x04)
 #define SYSTEM_DEVICE_CONTEXT_BASE_ADDRESS_REGISTER_OFFSET  (0x10)
 #define SYSTEM_DEVICE_CONTEXT_INTERRUPT_OFFSET              (0x3C)
@@ -497,8 +499,6 @@ static STATUS API SystemDeviceContextMapRegisters(IN OUT SYSTEM_DEVICE_CONTEXT *
     while ((E_OK == Status) && (Index < DRIVER_BASE_ADDRESS_REGISTER_COUNT))
     {
         PhysicalAddress = 0;
-        ByteCount = 0;
-        RegisterCount = 0;
         Status = SystemDeviceContextReadRegister(Device, &PhysicalAddress, &ByteCount, &RegisterCount, Index);
         if (E_OK != Status)
         {
@@ -583,13 +583,14 @@ static STATUS API SystemDeviceContextReadRegister
         goto Cleanup;
     }
 
-    if ((0 != *PhysicalAddress) || (0 != *ByteCount) || (0 != *RegisterCount))
+    if (0 != *PhysicalAddress)
     {
-        LOG_ERROR(u"ReadRegister: an output is not 0 on entry: %x, %u, %u", *PhysicalAddress, *ByteCount, (UINT64)*RegisterCount);
+        LOG_ERROR(u"ReadRegister: physical address output is not 0 on entry: %x", *PhysicalAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
+    *ByteCount = 0;
     if (Index >= DRIVER_BASE_ADDRESS_REGISTER_COUNT)
     {
         LOG_ERROR(u"ReadRegister: register %u does not exist", (UINT64)Index);
@@ -672,13 +673,6 @@ static STATUS API SystemDeviceContextSizeRegister(IN SYSTEM_DEVICE_CONTEXT *Devi
         goto Cleanup;
     }
 
-    if ((0 != *Original) || (0 != *SizeMask))
-    {
-        LOG_ERROR(u"SizeRegister: an output is not 0 on entry: %x, %x", (UINT64)*Original, (UINT64)*SizeMask);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     if (Index >= DRIVER_BASE_ADDRESS_REGISTER_COUNT)
     {
         LOG_ERROR(u"SizeRegister: register %u does not exist", (UINT64)Index);
@@ -686,7 +680,7 @@ static STATUS API SystemDeviceContextSizeRegister(IN SYSTEM_DEVICE_CONTEXT *Devi
         goto Cleanup;
     }
 
-    Offset = SYSTEM_DEVICE_CONTEXT_BASE_ADDRESS_REGISTER_OFFSET + (Index * 4);
+    Offset = SYSTEM_DEVICE_CONTEXT_BASE_ADDRESS_REGISTER_OFFSET + (Index * SYSTEM_DEVICE_CONTEXT_BASE_ADDRESS_REGISTER_BYTE_COUNT);
     Status = SystemPcieFunctionRead32(Device->Function, Original, Offset);
     if (E_OK != Status)
     {

@@ -1593,13 +1593,6 @@ static STATUS API SystemSlabFindObject
         goto Cleanup;
     }
 
-    if (0 != *Index)
-    {
-        LOG_ERROR(u"FindObject: index output is not 0 on entry: %u", *Index);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     Status = SystemSlabFindSlab(Cache->Arena, (VIRTUAL_ADDRESS)Object, &FoundSlab);
     if (E_OK != Status)
     {

@@ -52,9 +52,13 @@ typedef struct _SYSTEM_DRIVER_REGISTRY_ENTRY
 extern CONST UINT8 KernelImageTextStart[];
 extern CONST UINT8 KernelImageTextEnd[];
 
+extern CONST BLOCK_DEVICE AhciDriver;
+
 /* The last entry has no driver */
 static CONST SYSTEM_DRIVER_REGISTRY_ENTRY SystemDriverRegistryEntries[] =
 {
+    /* Mass storage, Serial ATA, AHCI */
+    { &AhciDriver.Header, 0x01, 0x06, 0x01 },
     { NULL_PTR, 0, 0, 0 },
 };
 

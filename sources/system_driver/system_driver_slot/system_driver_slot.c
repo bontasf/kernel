@@ -136,13 +136,6 @@ STATUS API SystemDriverSlotCreate(OUT UINT16 *SlotIndex, IN DRIVER_INTERFACE_TYP
         goto Cleanup;
     }
 
-    if (0 != *SlotIndex)
-    {
-        LOG_ERROR(u"Create: slot index output is not 0 on entry: %u", (UINT64)*SlotIndex);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     if (InterfaceTypeNone == InterfaceType)
     {
         LOG_ERROR(u"Create: a slot needs an interface type");

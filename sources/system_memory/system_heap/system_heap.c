@@ -373,7 +373,6 @@ STATUS API SystemHeapDestroy(IN OUT SYSTEM_HEAP **Heap)
         }
 
         Address = 0;
-        PageCount = 0;
         FindStatus = SystemVirtualRangeFindNextLive((*Heap)->Region, PreviousAddress, &Address, &PageCount);
     }
 

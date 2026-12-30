@@ -484,13 +484,6 @@ STATUS API SystemPcieFunctionRead16(IN CONST SYSTEM_PCIE_FUNCTION *Function, OUT
         goto Cleanup;
     }
 
-    if (0 != *Value)
-    {
-        LOG_ERROR(u"Read16: value output is not 0 on entry: %x", (UINT64)*Value);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
     *Value = *(CONST volatile UINT16 *)(Function->VirtualAddress + Offset);
 
 Cleanup:
@@ -510,13 +503,6 @@ STATUS API SystemPcieFunctionRead32(IN CONST SYSTEM_PCIE_FUNCTION *Function, OUT
     if (NULL_PTR == Value)
     {
         LOG_ERROR(u"Read32: value output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 != *Value)
-    {
-        LOG_ERROR(u"Read32: value output is not 0 on entry: %x", (UINT64)*Value);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -898,13 +884,7 @@ static STATUS API SystemPcieFindCapability(IN CONST SYSTEM_PCIE_FUNCTION *Functi
         goto Cleanup;
     }
 
-    if (0 != *Offset)
-    {
-        LOG_ERROR(u"FindCapability: offset output is not 0 on entry: %x", (UINT64)*Offset);
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
+    *Offset = 0;
     if (Function->Information.HeaderType > SYSTEM_PCIE_HEADER_TYPE_BRIDGE)
     {
         goto Cleanup;
@@ -932,7 +912,6 @@ static STATUS API SystemPcieFindCapability(IN CONST SYSTEM_PCIE_FUNCTION *Functi
     CurrentOffset = CapabilitiesPointerOffsetRegister & SYSTEM_PCIE_CAPABILITY_OFFSET_MASK;
     while ((E_OK == Status) && (0 == *Offset) && (CurrentOffset >= SYSTEM_PCIE_FIRST_CAPABILITY_OFFSET) && (EntryCount < SYSTEM_PCIE_LAST_CAPABILITY_COUNT))
     {
-        CurrentEntry = 0;
         Status = SystemPcieFunctionRead16(Function, &CurrentEntry, CurrentOffset);
         if (E_OK == Status)
         {

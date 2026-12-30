@@ -641,9 +641,9 @@ STATUS API SystemDriverInstanceCreateDmaArena
         goto Cleanup;
     }
 
-    if ((0 != Arena->VirtualAddress) || (0 != Arena->DeviceAddress) || (0 != Arena->ByteCount))
+    if ((0 != Arena->VirtualAddress) || (0 != Arena->DeviceAddress))
     {
-        LOG_ERROR(u"CreateDmaArena: arena output is not empty on entry: %x, %x, %u bytes", Arena->VirtualAddress, Arena->DeviceAddress, Arena->ByteCount);
+        LOG_ERROR(u"CreateDmaArena: arena output has an address on entry: %x, %x", Arena->VirtualAddress, Arena->DeviceAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -732,13 +732,6 @@ STATUS API SystemDriverInstanceReserveDma
     if (NULL_PTR == ArenaOffset)
     {
         LOG_ERROR(u"ReserveDma: offset output is NULL");
-        Status = E_INVALID_PARAMETER;
-        goto Cleanup;
-    }
-
-    if (0 != *ArenaOffset)
-    {
-        LOG_ERROR(u"ReserveDma: offset output is not 0 on entry: %x", *ArenaOffset);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -836,9 +829,9 @@ STATUS API SystemDriverInstanceGetRequestBuffer(IN CONST SYSTEM_DRIVER_INSTANCE 
         goto Cleanup;
     }
 
-    if ((0 != Buffer->VirtualAddress) || (0 != Buffer->DeviceAddress) || (0 != Buffer->ByteCount))
+    if ((0 != Buffer->VirtualAddress) || (0 != Buffer->DeviceAddress))
     {
-        LOG_ERROR(u"GetRequestBuffer: buffer output is not empty on entry: %x, %x, %u bytes", Buffer->VirtualAddress, Buffer->DeviceAddress, Buffer->ByteCount);
+        LOG_ERROR(u"GetRequestBuffer: buffer output has an address on entry: %x, %x", Buffer->VirtualAddress, Buffer->DeviceAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
