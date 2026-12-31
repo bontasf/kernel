@@ -25,7 +25,7 @@
  **************************************************************************************************/
 
 #include "platform_types.h"
-#include "mass_storage/block_device.h"
+#include "storage/block_device.h"
 #include "system_driver_instance.h"
 
 /***************************************************************************************************

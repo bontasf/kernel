@@ -28,6 +28,7 @@
 #include "driver_header.h"
 #include "system_device_context.h"
 #include "system_heap.h"
+#include "system_volume.h"
 
 /***************************************************************************************************
  *  TYPES
@@ -47,6 +48,9 @@ typedef enum _SYSTEM_DRIVER_VERB
     SystemDriverVerbBlockSubmitRead,
     SystemDriverVerbBlockSubmitWrite,
     SystemDriverVerbBlockSubmitFlush,
+    SystemDriverVerbPartitionFindEntries,
+    SystemDriverVerbPartitionCheckEntries,
+    SystemDriverVerbPartitionGetPartition,
     SystemDriverVerbCount
 } SYSTEM_DRIVER_VERB;
 
@@ -76,7 +80,7 @@ STATUS API SystemDriverInstanceEnter
 
 STATUS API SystemDriverInstanceLeave(IN SYSTEM_DRIVER_INSTANCE *Instance);
 
-STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN DRIVER_CONTEXT Context);
+STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN CONST DRIVER_CONTEXT *Context);
 
 STATUS API SystemDriverInstanceGetInformation
 (
@@ -102,6 +106,12 @@ STATUS API SystemDriverInstanceReserveDma
     IN UINT64 ByteCount,
     IN UINT64 Alignment
 );
+
+/* Before Prepare, for a file system. The volume is borrowed */
+STATUS API SystemDriverInstanceSetVolume(IN SYSTEM_DRIVER_INSTANCE *Instance, IN CONST SYSTEM_VOLUME *Volume);
+
+/* Only sectors of the instance's own volume */
+STATUS API SystemDriverInstanceReadVolume(IN CONST SYSTEM_DRIVER_INSTANCE *Instance, OUT VOID *Destination, IN UINT64 Sector, IN UINT32 SectorCount);
 
 STATUS API SystemDriverInstanceCreateRequestBuffer(IN SYSTEM_DRIVER_INSTANCE *Instance, IN UINT64 ByteCount);
 

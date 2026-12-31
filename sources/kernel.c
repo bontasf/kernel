@@ -52,6 +52,9 @@
 #include "system_pcie.h"
 #include "system_device_context.h"
 #include "system_storage_manager.h"
+#include "system_partition.h"
+#include "system_volume.h"
+#include "system_file_system.h"
 #include "uart.h"
 #include "exception_handler.h"
 #include "system_paging.h"
@@ -59,9 +62,9 @@
 
 #define MODULE_TAG u"KERNEL"
 
-/* The header of a GUID partition table lies in sector 1 and begins with "EFI PART" */
-#define KERNEL_DISK_TEXT_SECTOR (1)
-#define KERNEL_DISK_TEXT_LENGTH (8)
+/* The first sector of a FAT32 volume holds "FAT32   " here */
+#define KERNEL_VOLUME_TEXT_OFFSET (82)
+#define KERNEL_VOLUME_TEXT_LENGTH (8)
 
 extern const CHAR16 KEY_LAYOUY_MAP[NUMBER_OF_SYSTEM_KEY_CODES];
 
@@ -193,47 +196,53 @@ static STATUS API KernelPcieInit(VOID)
 }
 
 /* Shows that the whole path down to the disk works */
-static STATUS API KernelPrintDiskText(VOID)
+static STATUS API KernelPrintVolumeText(VOID)
 {
     STATUS Status = E_OK;
     STATUS FreeStatus = E_OK;
-    RESOURCE_ID Disk;
-    BLOCK_UNIT_INFORMATION Information;
+    CONST SYSTEM_VOLUME *Volume = NULL_PTR;
+    SYSTEM_VOLUME_INFORMATION Information;
     UINT8 *Sector = NULL_PTR;
-    CHAR16 Text[KERNEL_DISK_TEXT_LENGTH + 1];
+    CHAR16 Text[KERNEL_VOLUME_TEXT_LENGTH + 1];
 
-    MemorySet(&Disk, 0, sizeof(Disk));
-    MemorySet(&Information, 0, sizeof(Information));
-    Status = SystemStorageManagerGetUnit(&Disk, &Information, 0);
+    Status = SystemVolumeGetByIndex(&Volume, 0);
     if (E_NOT_FOUND == Status)
     {
-        LOG_INFO(u"No disk to read from");
+        LOG_INFO(u"No volume to read from");
         Status = E_OK;
         goto Cleanup;
     }
 
     if (E_OK != Status)
     {
-        LOG_ERROR(u"PrintDiskText: finding disk 0 failed with status %x", Status);
+        LOG_ERROR(u"PrintVolumeText: finding volume 0 failed with status %x", Status);
+        goto Cleanup;
+    }
+
+    MemorySet(&Information, 0, sizeof(Information));
+    Status = SystemVolumeGetInformation(&Information, Volume);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintVolumeText: no information for volume 0, status %x", Status);
         goto Cleanup;
     }
 
     Status = SystemHeapAllocate((VOID **)&Sector, Information.SectorByteCount);
     if (E_OK != Status)
     {
-        LOG_ERROR(u"PrintDiskText: no memory for a sector of %u bytes, status %x", (UINT64)Information.SectorByteCount, Status);
+        LOG_ERROR(u"PrintVolumeText: no memory for a sector of %u bytes, status %x", (UINT64)Information.SectorByteCount, Status);
         goto Cleanup;
     }
 
-    Status = SystemBlockRead(Sector, &Disk, KERNEL_DISK_TEXT_SECTOR, 1);
+    Status = SystemVolumeRead(Sector, Volume, 0, 1);
     if (E_OK != Status)
     {
-        LOG_ERROR(u"PrintDiskText: reading sector %u failed with status %x", (UINT64)KERNEL_DISK_TEXT_SECTOR, Status);
+        LOG_ERROR(u"PrintVolumeText: reading sector 0 failed with status %x", Status);
         goto Cleanup;
     }
 
-    Char8ToChar16((CONST CHAR8 *)Sector, Text, KERNEL_DISK_TEXT_LENGTH);
-    LOG_INFO(u"Disk 0, sector %u: \"%s\"", (UINT64)KERNEL_DISK_TEXT_SECTOR, Text);
+    Char8ToChar16((CONST CHAR8 *)&Sector[KERNEL_VOLUME_TEXT_OFFSET], Text, KERNEL_VOLUME_TEXT_LENGTH);
+    LOG_INFO(u"Volume 0, sector 0, byte %u: \"%s\"", (UINT64)KERNEL_VOLUME_TEXT_OFFSET, Text);
 
 Cleanup:
     if (NULL_PTR != Sector)
@@ -241,7 +250,7 @@ Cleanup:
         FreeStatus = SystemHeapFree((VOID **)&Sector);
         if (E_OK != FreeStatus)
         {
-            LOG_ERROR(u"PrintDiskText: freeing the sector failed with status %x", FreeStatus);
+            LOG_ERROR(u"PrintVolumeText: freeing the sector failed with status %x", FreeStatus);
             if (E_OK == Status)
             {
                 Status = FreeStatus;
@@ -396,6 +405,21 @@ STATUS API HigherHafKernelEntry(VOID)
         while(1);
     }
 
+    if (E_OK != SystemPartitionInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemVolumeInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemFileSystemInit())
+    {
+        while(1);
+    }
+
     SystemVirtualMemoryGetKernelSpace(&KernelMemorySpace);
 
     if (E_OK != KernelDisplayInit())
@@ -431,9 +455,24 @@ STATUS API HigherHafKernelEntry(VOID)
         LOG_ERROR(u"Not every disk controller started, disks are missing");
     }
 
-    if (E_OK != KernelPrintDiskText())
+    if (E_OK != SystemPartitionStart())
     {
-        LOG_ERROR(u"Reading from the first disk failed");
+        LOG_ERROR(u"Not every partition scheme started, volumes are missing");
+    }
+
+    if (E_OK != SystemVolumeStart())
+    {
+        LOG_ERROR(u"Not every disk could be read, volumes are missing");
+    }
+
+    if (E_OK != SystemFileSystemStart())
+    {
+        LOG_ERROR(u"Not every file system started, files are missing");
+    }
+
+    if (E_OK != KernelPrintVolumeText())
+    {
+        LOG_ERROR(u"Reading from the first volume failed");
     }
 
     if (E_OK != SystemDeviceMemoryMap(&LocalApicAddress, SystemConfigurationTable.LocalApicBaseAddress, SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))

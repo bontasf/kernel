@@ -52,6 +52,7 @@ typedef struct _SYSTEM_DRIVER_SLOT
     BOOLEAN IsQuarantined;
     DRIVER_INTERFACE_TYPE InterfaceType;
     SYSTEM_DEVICE_CONTEXT *Device;
+    CONST SYSTEM_VOLUME *Volume;
     SYSTEM_DRIVER_INSTANCE *Instance;
     UINT64 CallerCount;
 } SYSTEM_DRIVER_SLOT;
@@ -78,7 +79,8 @@ static STATUS API SystemDriverSlotStart
     IN CONST DRIVER_HEADER *Driver,
     OUT SYSTEM_DRIVER_INSTANCE **Instance,
     IN UINT16 SlotIndex,
-    IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device
+    IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device,
+    IN OPTIONAL CONST SYSTEM_VOLUME *Volume
 );
 
 /***************************************************************************************************
@@ -200,6 +202,61 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemDriverSlotSetVolume(IN UINT16 SlotIndex, IN CONST SYSTEM_VOLUME *Volume)
+{
+    STATUS Status = E_OK;
+    SYSTEM_DRIVER_SLOT *Slot = NULL_PTR;
+    SYSTEM_DRIVER_SLOT *CurrentSlot = NULL_PTR;
+
+    if (NULL_PTR == Volume)
+    {
+        LOG_ERROR(u"SetVolume: volume is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverSlotFind(u"SetVolume", SlotIndex, &Slot);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (InterfaceTypeFileSystem != Slot->InterfaceType)
+    {
+        LOG_ERROR(u"SetVolume: slot %u is for interface type %u, only a file system has a volume", (UINT64)SlotIndex, (UINT64)Slot->InterfaceType);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != Slot->Volume)
+    {
+        LOG_ERROR(u"SetVolume: slot %u already has volume %x", (UINT64)SlotIndex, (UINT64)Slot->Volume);
+        Status = E_BUSY;
+        goto Cleanup;
+    }
+
+    CurrentSlot = SystemDriverSlots;
+    while ((NULL_PTR != CurrentSlot) && (E_OK == Status))
+    {
+        if (Volume == CurrentSlot->Volume)
+        {
+            LOG_ERROR(u"SetVolume: volume %x already belongs to slot %u", (UINT64)Volume, (UINT64)CurrentSlot->SlotIndex);
+            Status = E_BUSY;
+        }
+        CurrentSlot = CurrentSlot->Next;
+    }
+
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Slot->Volume = Volume;
+
+Cleanup:
+    return Status;
+}
+
 STATUS API SystemDriverSlotCommit(IN UINT16 SlotIndex, IN CONST DRIVER_HEADER *Driver)
 {
     STATUS Status = E_OK;
@@ -240,7 +297,14 @@ STATUS API SystemDriverSlotCommit(IN UINT16 SlotIndex, IN CONST DRIVER_HEADER *D
         goto Cleanup;
     }
 
-    Status = SystemDriverSlotStart(Driver, &NewInstance, SlotIndex, Slot->Device);
+    if ((InterfaceTypeFileSystem == Driver->InterfaceType) != (NULL_PTR != Slot->Volume))
+    {
+        LOG_ERROR(u"Commit: %s has interface type %u, slot %u has volume %x", Driver->Name, (UINT64)Driver->InterfaceType, (UINT64)SlotIndex, (UINT64)Slot->Volume);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverSlotStart(Driver, &NewInstance, SlotIndex, Slot->Device, Slot->Volume);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Commit: starting %s for slot %u failed with status %x", Driver->Name, (UINT64)SlotIndex, Status);
@@ -455,7 +519,8 @@ static STATUS API SystemDriverSlotStart
     IN CONST DRIVER_HEADER *Driver,
     OUT SYSTEM_DRIVER_INSTANCE **Instance,
     IN UINT16 SlotIndex,
-    IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device
+    IN OPTIONAL SYSTEM_DEVICE_CONTEXT *Device,
+    IN OPTIONAL CONST SYSTEM_VOLUME *Volume
 )
 {
     STATUS Status = E_OK;
@@ -465,8 +530,10 @@ static STATUS API SystemDriverSlotStart
     DRIVER_CONTEXT DriverContext;
     CONST DRIVER_SERVICES_COMMON *CommonServices = NULL_PTR;
     CONST DEVICE_SERVICES *DeviceServices = NULL_PTR;
+    CONST FILE_SYSTEM_SERVICES *FileSystemServices = NULL_PTR;
     UINT32 UnitCount = 0;
     SYSTEM_DEVICE_CONTEXT_INFORMATION Information;
+    SYSTEM_VOLUME_INFORMATION VolumeInformation;
 
     if ((NULL_PTR == Driver) || (NULL_PTR == Instance))
     {
@@ -514,11 +581,22 @@ static STATUS API SystemDriverSlotStart
         }
     }
 
+    if (InterfaceTypeFileSystem == Driver->InterfaceType)
+    {
+        Status = SystemDriverServicesGetFileSystem(&FileSystemServices);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: reading the file system services failed with status %x", Status);
+            goto Cleanup;
+        }
+    }
+
     MemorySet(&DriverConfiguration, 0, sizeof(DriverConfiguration));
     DriverConfiguration.StructSize = sizeof(DriverConfiguration);
     MemoryCopy(&DriverConfiguration.Context, &DriverContext, sizeof(DriverConfiguration.Context));
     DriverConfiguration.CommonServices = CommonServices;
     DriverConfiguration.DeviceServices = DeviceServices;
+    DriverConfiguration.FileSystemServices = FileSystemServices;
 
     if (NULL_PTR != Device)
     {
@@ -548,6 +626,27 @@ static STATUS API SystemDriverSlotStart
             &Information.Shared,
             sizeof(DriverConfiguration.Shared)
         );
+    }
+
+    if (NULL_PTR != Volume)
+    {
+        MemorySet(&VolumeInformation, 0, sizeof(VolumeInformation));
+        Status = SystemVolumeGetInformation(&VolumeInformation, Volume);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: reading volume %x failed with status %x", (UINT64)Volume, Status);
+            goto Cleanup;
+        }
+
+        DriverConfiguration.SectorByteCount = VolumeInformation.SectorByteCount;
+        DriverConfiguration.SectorCount = VolumeInformation.SectorCount;
+
+        Status = SystemDriverInstanceSetVolume(NewInstance, Volume);
+        if (E_OK != Status)
+        {
+            LOG_ERROR(u"Start: giving volume %x to the instance failed with status %x", (UINT64)Volume, Status);
+            goto Cleanup;
+        }
     }
 
     Status = SystemDriverInstancePrepare(NewInstance, &DriverConfiguration);

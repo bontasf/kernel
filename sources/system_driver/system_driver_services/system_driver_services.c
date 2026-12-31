@@ -41,9 +41,9 @@
  *  LOCAL FUNCTION DECLARATIONS
  **************************************************************************************************/
 
-static STATUS API SystemDriverServicesMemoryAllocate(IN DRIVER_CONTEXT Context, OUT VOID **Buffer, IN UINT64 ByteCount);
+static STATUS API SystemDriverServicesMemoryAllocate(IN CONST DRIVER_CONTEXT *Context, OUT VOID **Buffer, IN UINT64 ByteCount);
 
-static STATUS API SystemDriverServicesMemoryFree(IN DRIVER_CONTEXT Context, IN OUT VOID **Buffer);
+static STATUS API SystemDriverServicesMemoryFree(IN CONST DRIVER_CONTEXT *Context, IN OUT VOID **Buffer);
 
 static STATUS API SystemDriverServicesMemoryCopy(OUT VOID *Destination, IN CONST VOID *Source, IN UINT64 ByteCount);
 
@@ -51,17 +51,19 @@ static STATUS API SystemDriverServicesMemorySet(OUT VOID *Buffer, IN UINT8 Value
 
 static STATUS API SystemDriverServicesMemoryCompare(OUT BOOLEAN *IsEqual, IN CONST VOID *First, IN CONST VOID *Second, IN UINT64 ByteCount);
 
-static STATUS API SystemDriverServicesLog(IN DRIVER_CONTEXT Context, IN UINT32 Level, IN CONST CHAR16 *Format, ...);
+static STATUS API SystemDriverServicesLog(IN CONST DRIVER_CONTEXT *Context, IN UINT32 Level, IN CONST CHAR16 *Format, ...);
 
 static STATUS API SystemDriverServicesTimeGetNanoseconds(OUT UINT64 *Nanoseconds);
 
-static STATUS API SystemDriverServicesDmaArenaRequest(IN DRIVER_CONTEXT Context, OUT DRIVER_DMA_VIEW *Arena, IN UINT64 ByteCount, IN UINT64 Flags);
+static STATUS API SystemDriverServicesDmaArenaRequest(IN CONST DRIVER_CONTEXT *Context, OUT DRIVER_DMA_VIEW *Arena, IN UINT64 ByteCount, IN UINT64 Flags);
 
-static STATUS API SystemDriverServicesDmaReserve(IN DRIVER_CONTEXT Context, OUT UINT64 *ArenaOffset, IN UINT64 ByteCount, IN UINT64 Alignment);
+static STATUS API SystemDriverServicesDmaReserve(IN CONST DRIVER_CONTEXT *Context, OUT UINT64 *ArenaOffset, IN UINT64 ByteCount, IN UINT64 Alignment);
 
-static STATUS API SystemDriverServicesDeviceEnableDma(IN DRIVER_CONTEXT Context);
+static STATUS API SystemDriverServicesDeviceEnableDma(IN CONST DRIVER_CONTEXT *Context);
 
-static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN DRIVER_CONTEXT Context, OUT SYSTEM_HEAP **Heap);
+static STATUS API SystemDriverServicesVolumeRead(IN CONST DRIVER_CONTEXT *Context, OUT VOID *Destination, IN UINT64 Sector, IN UINT32 SectorCount);
+
+static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN CONST DRIVER_CONTEXT *Context, OUT SYSTEM_HEAP **Heap);
 
 /***************************************************************************************************
  *  LOCAL VARIABLES
@@ -86,6 +88,12 @@ static CONST DEVICE_SERVICES SystemDriverServicesDevice =
     .DmaReserve = SystemDriverServicesDmaReserve,
     .DeviceEnableDma = SystemDriverServicesDeviceEnableDma,
     .UpcallPost = SystemCompletionPost,
+};
+
+static CONST FILE_SYSTEM_SERVICES SystemDriverServicesFileSystem =
+{
+    .StructSize = sizeof(FILE_SYSTEM_SERVICES),
+    .VolumeRead = SystemDriverServicesVolumeRead,
 };
 
 /***************************************************************************************************
@@ -140,11 +148,35 @@ Cleanup:
     return Status;
 }
 
+STATUS API SystemDriverServicesGetFileSystem(OUT CONST FILE_SYSTEM_SERVICES **Services)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Services)
+    {
+        LOG_ERROR(u"GetFileSystem: services output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *Services)
+    {
+        LOG_ERROR(u"GetFileSystem: services output is not NULL on entry: %x", (UINT64)*Services);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    *Services = &SystemDriverServicesFileSystem;
+
+Cleanup:
+    return Status;
+}
+
 /***************************************************************************************************
  *  LOCAL FUNCTIONS
  **************************************************************************************************/
 
-static STATUS API SystemDriverServicesMemoryAllocate(IN DRIVER_CONTEXT Context, OUT VOID **Buffer, IN UINT64 ByteCount)
+static STATUS API SystemDriverServicesMemoryAllocate(IN CONST DRIVER_CONTEXT *Context, OUT VOID **Buffer, IN UINT64 ByteCount)
 {
     STATUS Status = E_OK;
     SYSTEM_HEAP *InstanceHeap = NULL_PTR;
@@ -161,7 +193,7 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverServicesMemoryFree(IN DRIVER_CONTEXT Context, IN OUT VOID **Buffer)
+static STATUS API SystemDriverServicesMemoryFree(IN CONST DRIVER_CONTEXT *Context, IN OUT VOID **Buffer)
 {
     STATUS Status = E_OK;
     SYSTEM_HEAP *InstanceHeap = NULL_PTR;
@@ -229,23 +261,30 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverServicesLog(IN DRIVER_CONTEXT Context, IN UINT32 Level, IN CONST CHAR16 *Format, ...)
+static STATUS API SystemDriverServicesLog(IN CONST DRIVER_CONTEXT *Context, IN UINT32 Level, IN CONST CHAR16 *Format, ...)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
     CONST CHAR16 *Name = NULL_PTR;
     __builtin_ms_va_list Values;
 
+    if (NULL_PTR == Context)
+    {
+        LOG_ERROR(u"Log: context is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     if (Level > LOG_LEVEL_ERROR)
     {
-        LOG_ERROR(u"Log: context %x passed level %u, the highest is %u", Context.Value, (UINT64)Level, (UINT64)LOG_LEVEL_ERROR);
+        LOG_ERROR(u"Log: context %x passed level %u, the highest is %u", Context->Value, (UINT64)Level, (UINT64)LOG_LEVEL_ERROR);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
     if (NULL_PTR == Format)
     {
-        LOG_ERROR(u"Log: context %x passed a NULL format", Context.Value);
+        LOG_ERROR(u"Log: context %x passed a NULL format", Context->Value);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -287,7 +326,7 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverServicesDmaArenaRequest(IN DRIVER_CONTEXT Context, OUT DRIVER_DMA_VIEW *Arena, IN UINT64 ByteCount, IN UINT64 Flags)
+static STATUS API SystemDriverServicesDmaArenaRequest(IN CONST DRIVER_CONTEXT *Context, OUT DRIVER_DMA_VIEW *Arena, IN UINT64 ByteCount, IN UINT64 Flags)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
@@ -304,7 +343,7 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverServicesDmaReserve(IN DRIVER_CONTEXT Context, OUT UINT64 *ArenaOffset, IN UINT64 ByteCount, IN UINT64 Alignment)
+static STATUS API SystemDriverServicesDmaReserve(IN CONST DRIVER_CONTEXT *Context, OUT UINT64 *ArenaOffset, IN UINT64 ByteCount, IN UINT64 Alignment)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
@@ -321,7 +360,7 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverServicesDeviceEnableDma(IN DRIVER_CONTEXT Context)
+static STATUS API SystemDriverServicesDeviceEnableDma(IN CONST DRIVER_CONTEXT *Context)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
@@ -338,7 +377,24 @@ Cleanup:
     return Status;
 }
 
-static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN DRIVER_CONTEXT Context, OUT SYSTEM_HEAP **Heap)
+static STATUS API SystemDriverServicesVolumeRead(IN CONST DRIVER_CONTEXT *Context, OUT VOID *Destination, IN UINT64 Sector, IN UINT32 SectorCount)
+{
+    STATUS Status = E_OK;
+    SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
+
+    Status = SystemDriverInstanceFromContext(&Instance, Context);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceReadVolume(Instance, Destination, Sector, SectorCount);
+
+Cleanup:
+    return Status;
+}
+
+static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN CONST DRIVER_CONTEXT *Context, OUT SYSTEM_HEAP **Heap)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *Instance = NULL_PTR;
@@ -366,7 +422,7 @@ static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN D
 
     if ((SystemDriverVerbNone == ActiveVerb) || (SystemDriverVerbHandleInterrupt == ActiveVerb))
     {
-        LOG_ERROR(u"%s: refused for context %x inside verb %u", ServiceName, Context.Value, (UINT64)ActiveVerb);
+        LOG_ERROR(u"%s: refused for context %x inside verb %u", ServiceName, Context->Value, (UINT64)ActiveVerb);
         Status = E_NOT_SUPPORTED;
         goto Cleanup;
     }

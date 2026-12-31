@@ -64,6 +64,9 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_pcie \
 			   -Isources/system_device_context \
 			   -Isources/system_storage_manager \
+			   -Isources/system_partition \
+			   -Isources/system_volume \
+			   -Isources/system_file_system \
                -I../bootloader/sources \
 			   -I../platform \
 			   -I../driver_interface \
@@ -106,6 +109,9 @@ SOURCES = sources/kernel.c \
 		  sources/system_pcie/system_pcie.c \
 		  sources/system_device_context/system_device_context.c \
 		  sources/system_storage_manager/system_storage_manager.c \
+		  sources/system_partition/system_partition.c \
+		  sources/system_volume/system_volume.c \
+		  sources/system_file_system/system_file_system.c \
 		  sources/local_apic/local_apic.c \
 		  sources/io_apic/io_apic.c \
 		  sources/uart/uart.c \
@@ -125,7 +131,9 @@ OUTPUT_DIRECTORY = out/$(COMPILER)
 OBJECTS = $(patsubst %.c,$(OUTPUT_DIRECTORY)/%.o,$(subst ../,shared/,$(SOURCES)))
 DEPENDENCIES = $(OBJECTS:.o=.d)
 
-DRIVER_OBJECTS = ../drivers/ahci_driver/out/$(COMPILER)/ahci_driver.o
+DRIVER_OBJECTS = ../drivers/ahci_driver/out/$(COMPILER)/ahci_driver.o \
+				 ../drivers/guid_partition_table_driver/out/$(COMPILER)/guid_partition_table_driver.o \
+				 ../drivers/fat32_driver/out/$(COMPILER)/fat32_driver.o
 
 BUILD_TARGET = Kernel.bin
 LINK_TARGET = $(OUTPUT_DIRECTORY)/$(BUILD_TARGET)

@@ -25,7 +25,9 @@
 
 #include "status.h"
 #include "driver_services.h"
-#include "mass_storage/block_device.h"
+#include "storage/block_device.h"
+#include "storage/partition_scheme.h"
+#include "storage/file_system.h"
 #include "utils.h"
 #include "system_memory_types.h"
 #include "system_slab.h"
@@ -56,6 +58,8 @@ typedef union _SYSTEM_DRIVER_INSTANCE_DESCRIPTOR
 {
     DRIVER_HEADER Header;
     BLOCK_DEVICE BlockDevice;
+    PARTITION_SCHEME PartitionScheme;
+    FILE_SYSTEM FileSystem;
 } SYSTEM_DRIVER_INSTANCE_DESCRIPTOR;
 
 typedef struct _SYSTEM_DRIVER_INSTANCE
@@ -76,6 +80,9 @@ typedef struct _SYSTEM_DRIVER_INSTANCE
 
     /* Set while the instance may have DMA running */
     SYSTEM_DEVICE_CONTEXT *Device;
+
+    /* What a file system reads from */
+    CONST SYSTEM_VOLUME *Volume;
 } SYSTEM_DRIVER_INSTANCE;
 
 /***************************************************************************************************
@@ -525,7 +532,7 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN DRIVER_CONTEXT Context)
+STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN CONST DRIVER_CONTEXT *Context)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *CurrentInstance = NULL_PTR;
@@ -534,6 +541,13 @@ STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance
     if (NULL_PTR == Instance)
     {
         LOG_ERROR(u"FromContext: instance output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Context)
+    {
+        LOG_ERROR(u"FromContext: context is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -548,7 +562,7 @@ STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance
     CurrentInstance = SystemDriverInstances;
     while ((NULL_PTR != CurrentInstance) && (NULL_PTR == FoundInstance))
     {
-        if (Context.Value == CurrentInstance->Context.Value)
+        if (Context->Value == CurrentInstance->Context.Value)
         {
             FoundInstance = CurrentInstance;
         }
@@ -557,14 +571,14 @@ STATUS API SystemDriverInstanceFromContext(OUT SYSTEM_DRIVER_INSTANCE **Instance
 
     if (NULL_PTR == FoundInstance)
     {
-        LOG_ERROR(u"FromContext: %x is not the context of an instance", Context.Value);
+        LOG_ERROR(u"FromContext: %x is not the context of an instance", Context->Value);
         Status = E_ACCESS_DENIED;
         goto Cleanup;
     }
 
     if (TRUE == FoundInstance->IsEnding)
     {
-        LOG_ERROR(u"FromContext: the instance of context %x is ending", Context.Value);
+        LOG_ERROR(u"FromContext: the instance of context %x is ending", Context->Value);
         Status = E_ACCESS_DENIED;
         goto Cleanup;
     }
@@ -765,6 +779,78 @@ STATUS API SystemDriverInstanceReserveDma
     }
 
     *ArenaOffset = DeviceAddress - ArenaDeviceAddress;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceSetVolume(IN SYSTEM_DRIVER_INSTANCE *Instance, IN CONST SYSTEM_VOLUME *Volume)
+{
+    STATUS Status = E_OK;
+
+    Status = SystemDriverInstanceCheckInstance(u"SetVolume", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Volume)
+    {
+        LOG_ERROR(u"SetVolume: volume is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((NULL_PTR != Instance->Volume) || (NULL_PTR != Instance->Self))
+    {
+        LOG_ERROR(u"SetVolume: instance %x already has volume %x or is prepared", (UINT64)Instance, (UINT64)Instance->Volume);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Instance->Volume = Volume;
+
+Cleanup:
+    return Status;
+}
+
+STATUS API SystemDriverInstanceReadVolume(IN CONST SYSTEM_DRIVER_INSTANCE *Instance, OUT VOID *Destination, IN UINT64 Sector, IN UINT32 SectorCount)
+{
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == Destination)
+    {
+        LOG_ERROR(u"ReadVolume: destination is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemDriverInstanceCheckInstance(u"ReadVolume", Instance);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    if ((SystemDriverVerbNone == Instance->ActiveVerb) || (SystemDriverVerbHandleInterrupt == Instance->ActiveVerb))
+    {
+        LOG_ERROR(u"ReadVolume: refused for instance %x inside verb %u", (UINT64)Instance, (UINT64)Instance->ActiveVerb);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance->Volume)
+    {
+        LOG_ERROR(u"ReadVolume: instance %x has no volume", (UINT64)Instance);
+        Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    Status = SystemVolumeRead(Destination, Instance->Volume, Sector, SectorCount);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"ReadVolume: %u sectors from %u for instance %x failed with status %x", (UINT64)SectorCount, Sector, (UINT64)Instance, Status);
+        goto Cleanup;
+    }
 
 Cleanup:
     return Status;

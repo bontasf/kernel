@@ -42,7 +42,7 @@ STATUS API SystemCompletionInit(VOID);
 
 STATUS API SystemCompletionCreate(OUT SYSTEM_COMPLETION **Completion, OUT UINT64 *Tag, IN CONST SYSTEM_DRIVER_INSTANCE *Owner);
 
-STATUS API SystemCompletionPost(IN DRIVER_CONTEXT Poster, IN UINT64 Tag, IN STATUS Result);
+STATUS API SystemCompletionPost(IN CONST DRIVER_CONTEXT *Poster, IN UINT64 Tag, IN STATUS Result);
 
 STATUS API SystemCompletionWait(IN SYSTEM_COMPLETION *Completion, OUT STATUS *Result, IN UINT64 DeadlineNanoseconds);
 

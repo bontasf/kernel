@@ -162,7 +162,7 @@ Cleanup:
     return Status;
 }
 
-STATUS API SystemCompletionPost(IN DRIVER_CONTEXT Poster, IN UINT64 Tag, IN STATUS Result)
+STATUS API SystemCompletionPost(IN CONST DRIVER_CONTEXT *Poster, IN UINT64 Tag, IN STATUS Result)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *PosterInstance = NULL_PTR;
@@ -179,7 +179,7 @@ STATUS API SystemCompletionPost(IN DRIVER_CONTEXT Poster, IN UINT64 Tag, IN STAT
     Status = SystemDriverInstanceFromContext(&PosterInstance, Poster);
     if (E_OK != Status)
     {
-        LOG_ERROR(u"Post: context %x may not post tag %u, status %x", Poster.Value, Tag, Status);
+        LOG_ERROR(u"Post: context %x may not post tag %u, status %x", Poster->Value, Tag, Status);
         goto Cleanup;
     }
 
@@ -195,21 +195,21 @@ STATUS API SystemCompletionPost(IN DRIVER_CONTEXT Poster, IN UINT64 Tag, IN STAT
 
     if (NULL_PTR == FoundCompletion)
     {
-        LOG_ERROR(u"Post: context %x posted tag %u, which is not outstanding", Poster.Value, Tag);
+        LOG_ERROR(u"Post: context %x posted tag %u, which is not outstanding", Poster->Value, Tag);
         Status = E_NOT_FOUND;
         goto Cleanup;
     }
 
-    if (Poster.Value != FoundCompletion->OwnerContext.Value)
+    if (Poster->Value != FoundCompletion->OwnerContext.Value)
     {
-        LOG_ERROR(u"Post: context %x posted tag %u, which belongs to context %x", Poster.Value, Tag, FoundCompletion->OwnerContext.Value);
+        LOG_ERROR(u"Post: context %x posted tag %u, which belongs to context %x", Poster->Value, Tag, FoundCompletion->OwnerContext.Value);
         Status = E_ACCESS_DENIED;
         goto Cleanup;
     }
 
     if (TRUE == FoundCompletion->IsPosted)
     {
-        LOG_ERROR(u"Post: context %x posted tag %u twice, first %x, now %x", Poster.Value, Tag, FoundCompletion->Result, Result);
+        LOG_ERROR(u"Post: context %x posted tag %u twice, first %x, now %x", Poster->Value, Tag, FoundCompletion->Result, Result);
         Status = E_BUSY;
         goto Cleanup;
     }
@@ -240,7 +240,7 @@ STATUS API SystemCompletionWait(IN SYSTEM_COMPLETION *Completion, OUT STATUS *Re
         goto Cleanup;
     }
 
-    Status = SystemDriverInstanceFromContext(&Owner, Completion->OwnerContext);
+    Status = SystemDriverInstanceFromContext(&Owner, &Completion->OwnerContext);
     if (E_OK != Status)
     {
         LOG_ERROR(u"Wait: the owner of tag %u is gone, context %x, status %x", Completion->Tag, Completion->OwnerContext.Value, Status);

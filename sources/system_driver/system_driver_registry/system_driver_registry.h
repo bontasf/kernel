@@ -42,4 +42,7 @@ STATUS API SystemDriverRegistryFind
     IN UINT8 ProgrammingInterface
 );
 
+/* For drivers without a device; E_NOT_FOUND after the last one of the type */
+STATUS API SystemDriverRegistryGetByIndex(OUT CONST DRIVER_HEADER **Driver, IN DRIVER_INTERFACE_TYPE InterfaceType, IN UINT64 Index);
+
 #endif /* _SYSTEM_DRIVER_REGISTRY_H_ */
