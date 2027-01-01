@@ -172,6 +172,13 @@ STATUS API SystemDriverInstanceCreate(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN 
         goto Cleanup;
     }
 
+    if (NULL_PTR == Driver)
+    {
+        LOG_ERROR(u"Create: driver is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverRegistryCheck(Driver);
     if (E_OK != Status)
     {
@@ -279,6 +286,13 @@ STATUS API SystemDriverInstancePrepare(IN SYSTEM_DRIVER_INSTANCE *Instance, IN C
     VIRTUAL_ADDRESS NewSelfAddress = 0;
     VIRTUAL_ADDRESS WindowAddress = 0;
 
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"Prepare: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverInstanceCheckInstance(u"Prepare", Instance);
     if (E_OK != Status)
     {
@@ -348,6 +362,13 @@ STATUS API SystemDriverInstanceAttachDevice(IN SYSTEM_DRIVER_INSTANCE *Instance,
     VOID *Self = NULL_PTR;
     CONST DRIVER_HEADER *Driver = NULL_PTR;
     BOOLEAN IsEntered = FALSE;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"AttachDevice: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverInstanceCheckInstance(u"AttachDevice", Instance);
     if (E_OK != Status)
@@ -419,6 +440,13 @@ STATUS API SystemDriverInstanceEnableDma(IN SYSTEM_DRIVER_INSTANCE *Instance)
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"EnableDma: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverInstanceCheckInstance(u"EnableDma", Instance);
     if (E_OK != Status)
     {
@@ -459,6 +487,13 @@ STATUS API SystemDriverInstanceEnter
 )
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"Enter: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverInstanceCheckInstance(u"Enter", Instance);
     if (E_OK != Status)
@@ -512,6 +547,13 @@ Cleanup:
 STATUS API SystemDriverInstanceLeave(IN SYSTEM_DRIVER_INSTANCE *Instance)
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"Leave: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverInstanceCheckInstance(u"Leave", Instance);
     if (E_OK != Status)
@@ -600,6 +642,13 @@ STATUS API SystemDriverInstanceGetInformation
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"GetInformation: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverInstanceCheckInstance(u"GetInformation", Instance);
     if (E_OK != Status)
     {
@@ -641,6 +690,13 @@ STATUS API SystemDriverInstanceCreateDmaArena
     STATUS Status = E_OK;
     UINT64 RegionFlags = SYSTEM_DMA_REGION_FLAG_BELOW_4GIB;
     UINT64 ReservedByteCount = 0;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"CreateDmaArena: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverInstanceCheckInstance(u"CreateDmaArena", Instance);
     if (E_OK != Status)
@@ -737,6 +793,13 @@ STATUS API SystemDriverInstanceReserveDma
     VIRTUAL_ADDRESS VirtualAddress = 0;
     UINT64 DeviceAddress = 0;
 
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"ReserveDma: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverInstanceCheckInstance(u"ReserveDma", Instance);
     if (E_OK != Status)
     {
@@ -788,6 +851,13 @@ STATUS API SystemDriverInstanceSetVolume(IN SYSTEM_DRIVER_INSTANCE *Instance, IN
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"SetVolume: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverInstanceCheckInstance(u"SetVolume", Instance);
     if (E_OK != Status)
     {
@@ -821,6 +891,13 @@ STATUS API SystemDriverInstanceReadVolume(IN CONST SYSTEM_DRIVER_INSTANCE *Insta
     if (NULL_PTR == Destination)
     {
         LOG_ERROR(u"ReadVolume: destination is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"ReadVolume: instance is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -860,6 +937,13 @@ STATUS API SystemDriverInstanceCreateRequestBuffer(IN SYSTEM_DRIVER_INSTANCE *In
 {
     STATUS Status = E_OK;
     UINT64 RegionFlags = SYSTEM_DMA_REGION_FLAG_BELOW_4GIB;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"CreateRequestBuffer: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverInstanceCheckInstance(u"CreateRequestBuffer", Instance);
     if (E_OK != Status)
@@ -901,6 +985,13 @@ STATUS API SystemDriverInstanceGetRequestBuffer(IN CONST SYSTEM_DRIVER_INSTANCE 
 {
     STATUS Status = E_OK;
     UINT64 ReservedByteCount = 0;
+
+    if (NULL_PTR == Instance)
+    {
+        LOG_ERROR(u"GetRequestBuffer: instance is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverInstanceCheckInstance(u"GetRequestBuffer", Instance);
     if (E_OK != Status)

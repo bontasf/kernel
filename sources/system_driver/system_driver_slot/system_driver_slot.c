@@ -215,6 +215,13 @@ STATUS API SystemDriverSlotSetVolume(IN UINT16 SlotIndex, IN CONST SYSTEM_VOLUME
         goto Cleanup;
     }
 
+    if (0 == SlotIndex)
+    {
+        LOG_ERROR(u"SetVolume: slot 0 does not exist");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverSlotFind(u"SetVolume", SlotIndex, &Slot);
     if (E_OK != Status)
     {
@@ -266,6 +273,13 @@ STATUS API SystemDriverSlotCommit(IN UINT16 SlotIndex, IN CONST DRIVER_HEADER *D
     if (NULL_PTR == Driver)
     {
         LOG_ERROR(u"Commit: driver is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 == SlotIndex)
+    {
+        LOG_ERROR(u"Commit: slot 0 does not exist");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -339,6 +353,13 @@ STATUS API SystemDriverSlotAcquire(OUT SYSTEM_DRIVER_INSTANCE **Instance, IN UIN
         goto Cleanup;
     }
 
+    if (0 == SlotIndex)
+    {
+        LOG_ERROR(u"Acquire: slot 0 does not exist");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverSlotFind(u"Acquire", SlotIndex, &Slot);
     if (E_OK != Status)
     {
@@ -385,6 +406,13 @@ STATUS API SystemDriverSlotRelease(IN UINT16 SlotIndex, IN OUT SYSTEM_DRIVER_INS
         goto Cleanup;
     }
 
+    if (0 == SlotIndex)
+    {
+        LOG_ERROR(u"Release: slot 0 does not exist");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverSlotFind(u"Release", SlotIndex, &Slot);
     if (E_OK != Status)
     {
@@ -416,6 +444,13 @@ STATUS API SystemDriverSlotEnd(IN UINT16 SlotIndex)
 {
     STATUS Status = E_OK;
     SYSTEM_DRIVER_SLOT *Slot = NULL_PTR;
+
+    if (0 == SlotIndex)
+    {
+        LOG_ERROR(u"End: slot 0 does not exist");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverSlotFind(u"End", SlotIndex, &Slot);
     if (E_OK != Status)

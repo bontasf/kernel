@@ -267,6 +267,13 @@ STATUS API SystemHeapCreate(OUT SYSTEM_HEAP **Heap, IN SYSTEM_SLAB_ARENA *Arena,
         goto Cleanup;
     }
 
+    if ((NULL_PTR == Arena) || (NULL_PTR == Region))
+    {
+        LOG_ERROR(u"Create: arena %x or region %x is NULL", (UINT64)Arena, (UINT64)Region);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemVirtualRangeFindNextLive(Region, 0, &LiveAddress, &LivePageCount);
     if (E_OK == Status)
     {
@@ -343,6 +350,13 @@ STATUS API SystemHeapDestroy(IN OUT SYSTEM_HEAP **Heap)
         goto Cleanup;
     }
 
+    if (NULL_PTR == *Heap)
+    {
+        LOG_ERROR(u"Destroy: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemHeapCheckHeap(u"Destroy", *Heap);
     if (E_OK != Status)
     {
@@ -398,6 +412,13 @@ STATUS API SystemHeapAllocateFrom(IN SYSTEM_HEAP *Heap, OUT VOID **Buffer, IN UI
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"AllocateFrom: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemHeapCheckHeap(u"AllocateFrom", Heap);
     if (E_OK != Status)
     {
@@ -442,6 +463,13 @@ STATUS API SystemHeapFreeTo(IN SYSTEM_HEAP *Heap, IN OUT VOID **Buffer)
 {
     STATUS Status = E_OK;
     SYSTEM_SLAB_CACHE *Cache = NULL_PTR;
+
+    if (NULL_PTR == Heap)
+    {
+        LOG_ERROR(u"FreeTo: heap is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemHeapCheckHeap(u"FreeTo", Heap);
     if (E_OK != Status)

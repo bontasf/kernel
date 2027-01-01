@@ -202,12 +202,50 @@ Cleanup:
 
 STATUS API SystemVirtualMemoryCreateSpace(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
-    return SystemVirtualMemoryCreateSpaceInZone(u"CreateSpace", VirtualMemorySpace, FALSE);
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"CreateSpace: space output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *VirtualMemorySpace)
+    {
+        LOG_ERROR(u"CreateSpace: space output is not NULL on entry: %x", (UINT64)*VirtualMemorySpace);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualMemoryCreateSpaceInZone(u"CreateSpace", VirtualMemorySpace, FALSE);
+
+Cleanup:
+    return Status;
 }
 
 STATUS API SystemVirtualMemoryCreateSpaceBelow4GiB(OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
 {
-    return SystemVirtualMemoryCreateSpaceInZone(u"CreateSpaceBelow4GiB", VirtualMemorySpace, TRUE);
+    STATUS Status = E_OK;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"CreateSpaceBelow4GiB: space output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR != *VirtualMemorySpace)
+    {
+        LOG_ERROR(u"CreateSpaceBelow4GiB: space output is not NULL on entry: %x", (UINT64)*VirtualMemorySpace);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Status = SystemVirtualMemoryCreateSpaceInZone(u"CreateSpaceBelow4GiB", VirtualMemorySpace, TRUE);
+
+Cleanup:
+    return Status;
 }
 
 STATUS API SystemVirtualMemoryDestroySpace(IN OUT SYSTEM_VIRTUAL_MEMORY_SPACE **VirtualMemorySpace)
@@ -291,6 +329,13 @@ STATUS API SystemVirtualMemorySwitchSpace(IN CONST SYSTEM_VIRTUAL_MEMORY_SPACE *
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"SwitchSpace: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemVirtualMemoryCheckSpace(u"SwitchSpace", VirtualMemorySpace);
     if (E_OK != Status)
     {
@@ -310,6 +355,13 @@ STATUS API SystemVirtualMemoryGetPageMapLevel4PhysicalAddress
 )
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"GetPageMapLevel4PhysicalAddress: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualMemoryCheckSpace(u"GetPageMapLevel4PhysicalAddress", VirtualMemorySpace);
     if (E_OK != Status)
@@ -349,6 +401,13 @@ STATUS API SystemVirtualMemoryMapPages
 {
     STATUS Status = E_OK;
     UINT64 PagingFlags = 0;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"MapPages: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualMemoryCheckSpace(u"MapPages", VirtualMemorySpace);
     if (E_OK != Status)
@@ -407,6 +466,13 @@ STATUS API SystemVirtualMemoryUnmapPages
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"UnmapPages: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemVirtualMemoryCheckSpace(u"UnmapPages", VirtualMemorySpace);
     if (E_OK != Status)
     {
@@ -441,6 +507,13 @@ STATUS API SystemVirtualMemoryUpdateFlags
 {
     STATUS Status = E_OK;
     UINT64 PagingFlags = 0;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"UpdateFlags: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualMemoryCheckSpace(u"UpdateFlags", VirtualMemorySpace);
     if (E_OK != Status)
@@ -484,6 +557,13 @@ STATUS API SystemVirtualMemoryQuery
 {
     STATUS Status = E_OK;
     UINT64 PagingFlags = 0;
+
+    if (NULL_PTR == VirtualMemorySpace)
+    {
+        LOG_ERROR(u"Query: space is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualMemoryCheckSpace(u"Query", VirtualMemorySpace);
     if (E_OK != Status)

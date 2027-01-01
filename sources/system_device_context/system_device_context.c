@@ -294,6 +294,13 @@ STATUS API SystemDeviceContextGetInformation(IN CONST SYSTEM_DEVICE_CONTEXT *Dev
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"GetInformation: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDeviceContextCheck(u"GetInformation", Device);
     if (E_OK != Status)
     {
@@ -317,6 +324,13 @@ STATUS API SystemDeviceContextEnableDma(IN SYSTEM_DEVICE_CONTEXT *Device)
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"EnableDma: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDeviceContextCheck(u"EnableDma", Device);
     if (E_OK != Status)
     {
@@ -337,6 +351,13 @@ Cleanup:
 STATUS API SystemDeviceContextCutOff(IN SYSTEM_DEVICE_CONTEXT *Device)
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"CutOff: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDeviceContextCheck(u"CutOff", Device);
     if (E_OK != Status)
@@ -363,6 +384,13 @@ STATUS API SystemDeviceContextDestroy(IN OUT SYSTEM_DEVICE_CONTEXT **Device)
     if (NULL_PTR == Device)
     {
         LOG_ERROR(u"Destroy: device pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == *Device)
+    {
+        LOG_ERROR(u"Destroy: device is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -452,6 +480,13 @@ static STATUS API SystemDeviceContextQuiesce(IN SYSTEM_DEVICE_CONTEXT *Device)
     UINT16 BitsToSet = 0;
     UINT16 InterruptRegister = 0;
 
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"Quiesce: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDeviceContextCheck(u"Quiesce", Device);
     if (E_OK != Status)
     {
@@ -489,6 +524,13 @@ static STATUS API SystemDeviceContextMapRegisters(IN OUT SYSTEM_DEVICE_CONTEXT *
     UINT64 ByteCount = 0;
     UINT32 RegisterCount = 0;
     UINT32 MappedCount = 0;
+
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"MapRegisters: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDeviceContextCheck(u"MapRegisters", Device);
     if (E_OK != Status)
@@ -569,6 +611,13 @@ static STATUS API SystemDeviceContextReadRegister
     UINT32 High = 0;
     UINT32 HighMask = 0;
     UINT64 SizeMask = 0;
+
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"ReadRegister: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDeviceContextCheck(u"ReadRegister", Device);
     if (E_OK != Status)
@@ -660,6 +709,13 @@ static STATUS API SystemDeviceContextSizeRegister(IN SYSTEM_DEVICE_CONTEXT *Devi
     STATUS Status = E_OK;
     UINT32 Offset = 0;
 
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"SizeRegister: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDeviceContextCheck(u"SizeRegister", Device);
     if (E_OK != Status)
     {
@@ -718,6 +774,13 @@ static STATUS API SystemDeviceContextCreateShared(IN OUT SYSTEM_DEVICE_CONTEXT *
     STATUS Status = E_OK;
     UINT64 ReservedByteCount = 0;
 
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"CreateShared: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDeviceContextCheck(u"CreateShared", Device);
     if (E_OK != Status)
     {
@@ -760,6 +823,13 @@ static STATUS API SystemDeviceContextRelease(IN OUT SYSTEM_DEVICE_CONTEXT *Devic
 {
     STATUS Status = E_OK;
     UINT64 Index = 0;
+
+    if (NULL_PTR == Device)
+    {
+        LOG_ERROR(u"Release: device is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDeviceContextCheck(u"Release", Device);
     if (E_OK != Status)

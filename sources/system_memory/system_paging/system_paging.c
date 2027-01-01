@@ -230,6 +230,27 @@ STATUS API SystemPagingMapPages
     UINT64 FailedMapIndex = 0;
     UINT64 PageTableEntry = 0;
 
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"MapPages: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"MapPages: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 != (VirtualAddress % SYSTEM_MEMORY_PAGE_SIZE)) || (0 == PageCount))
+    {
+        LOG_ERROR(u"MapPages: virtual address %x is not page aligned or page count %u is 0", VirtualAddress, PageCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPagingCheckRange(u"MapPages", PageMapLevel4PhysicalAddress, VirtualAddress, PageCount, PhysicalToVirtual);
     if (E_OK != Status)
     {
@@ -389,6 +410,27 @@ STATUS API SystemPagingUnmapPages
         .PageLevel = SystemPagingPageLevelInvalid
     };
     VIRTUAL_ADDRESS CurrentVirtualAddress = 0;
+
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"UnmapPages: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"UnmapPages: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 != (VirtualAddress % SYSTEM_MEMORY_PAGE_SIZE)) || (0 == PageCount))
+    {
+        LOG_ERROR(u"UnmapPages: virtual address %x is not page aligned or page count %u is 0", VirtualAddress, PageCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPagingCheckRange(u"UnmapPages", PageMapLevel4PhysicalAddress, VirtualAddress, PageCount, PhysicalToVirtual);
     if (E_OK != Status)
@@ -577,6 +619,27 @@ STATUS API SystemPagingUpdateFlags
     };
     VIRTUAL_ADDRESS CurrentVirtualAddress = 0;
 
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"UpdateFlags: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"UpdateFlags: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 != (VirtualAddress % SYSTEM_MEMORY_PAGE_SIZE)) || (0 == PageCount))
+    {
+        LOG_ERROR(u"UpdateFlags: virtual address %x is not page aligned or page count %u is 0", VirtualAddress, PageCount);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPagingCheckRange(u"UpdateFlags", PageMapLevel4PhysicalAddress, VirtualAddress, PageCount, PhysicalToVirtual);
     if (E_OK != Status)
     {
@@ -670,6 +733,20 @@ STATUS API SystemPagingFillKernelHalf
     UINT64 *PageMapLevel4 = NULL_PTR;
     PHYSICAL_ADDRESS TablePhysicalAddress = 0;
 
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"FillKernelHalf: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"FillKernelHalf: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPagingCheckUnloadedRoot(u"FillKernelHalf", PageMapLevel4PhysicalAddress, PhysicalToVirtual);
     if (E_OK != Status)
     {
@@ -716,6 +793,20 @@ STATUS API SystemPagingSetRootEntriesNoExecute
 {
     STATUS Status = E_OK;
     UINT64 *PageMapLevel4 = NULL_PTR;
+
+    if ((0 == PageMapLevel4PhysicalAddress) || (0 != (PageMapLevel4PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"SetRootEntriesNoExecute: root table %x is 0 or not page aligned", PageMapLevel4PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalToVirtual)
+    {
+        LOG_ERROR(u"SetRootEntriesNoExecute: physical to virtual callback is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPagingCheckUnloadedRoot(u"SetRootEntriesNoExecute", PageMapLevel4PhysicalAddress, PhysicalToVirtual);
     if (E_OK != Status)

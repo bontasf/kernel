@@ -305,6 +305,27 @@ STATUS API SystemPhysicalMemoryAllocatePages(OUT PHYSICAL_ADDRESS *PhysicalAddre
     STATUS Status = E_OK;
     PHYSICAL_ADDRESS PhysicalAddressResult = 0;
 
+    if (NULL_PTR == PhysicalAddress)
+    {
+        LOG_ERROR(u"AllocatePages: physical address output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *PhysicalAddress)
+    {
+        LOG_ERROR(u"AllocatePages: physical address output is not 0 on entry: %x", *PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == PageCount) || (PageCount > (1ULL << (SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1))))
+    {
+        LOG_ERROR(u"AllocatePages: page count %u is 0 or more than the largest block of %u pages", PageCount, 1ULL << (SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPhysicalMemoryCheckAllocateRequest(u"AllocatePages", PhysicalAddress, PageCount);
     if (E_OK != Status)
     {
@@ -333,6 +354,27 @@ STATUS API SystemPhysicalMemoryAllocatePagesBelow4GiB(OUT PHYSICAL_ADDRESS *Phys
 {
     STATUS Status = E_OK;
     PHYSICAL_ADDRESS PhysicalAddressResult = 0;
+
+    if (NULL_PTR == PhysicalAddress)
+    {
+        LOG_ERROR(u"AllocatePagesBelow4GiB: physical address output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *PhysicalAddress)
+    {
+        LOG_ERROR(u"AllocatePagesBelow4GiB: physical address output is not 0 on entry: %x", *PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == PageCount) || (PageCount > (1ULL << (SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1))))
+    {
+        LOG_ERROR(u"AllocatePagesBelow4GiB: page count %u is 0 or more than the largest block of %u pages", PageCount, 1ULL << (SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPhysicalMemoryCheckAllocateRequest(u"AllocatePagesBelow4GiB", PhysicalAddress, PageCount);
     if (E_OK != Status)
@@ -365,6 +407,13 @@ STATUS API SystemPhysicalMemoryFreePages(IN OUT PHYSICAL_ADDRESS *PhysicalAddres
         goto Cleanup;
     }
 
+    if ((0 == *PhysicalAddress) || (0 != (*PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"FreePages: physical address %x is 0 or not page aligned", *PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPhysicalMemoryCheckAllocatedBlock(u"FreePages", *PhysicalAddress, &PageIndex);
     if (E_OK != Status)
     {
@@ -392,6 +441,13 @@ STATUS API SystemPhysicalMemoryIncreaseReferenceCount(IN PHYSICAL_ADDRESS Physic
 {
     STATUS Status = E_OK;
     UINT64 PageIndex = 0;
+
+    if ((0 == PhysicalAddress) || (0 != (PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"IncreaseReferenceCount: physical address %x is 0 or not page aligned", PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPhysicalMemoryCheckAllocatedBlock(u"IncreaseReferenceCount", PhysicalAddress, &PageIndex);
     if (E_OK != Status)
@@ -423,6 +479,13 @@ STATUS API SystemPhysicalMemoryDecreaseReferenceCount(IN PHYSICAL_ADDRESS Physic
 {
     STATUS Status = E_OK;
     UINT64 PageIndex = 0;
+
+    if ((0 == PhysicalAddress) || (0 != (PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"DecreaseReferenceCount: physical address %x is 0 or not page aligned", PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPhysicalMemoryCheckAllocatedBlock(u"DecreaseReferenceCount", PhysicalAddress, &PageIndex);
     if (E_OK != Status)
@@ -486,6 +549,13 @@ STATUS API SystemPhysicalMemoryGetBlockPageCount
     if (NULL_PTR == PageCount)
     {
         LOG_ERROR(u"GetBlockPageCount: page count output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == PhysicalAddress) || (0 != (PhysicalAddress % SYSTEM_MEMORY_PAGE_SIZE)))
+    {
+        LOG_ERROR(u"GetBlockPageCount: physical address %x is 0 or not page aligned", PhysicalAddress);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -904,6 +974,27 @@ static STATUS API SystemPhysicalMemoryAllocatePagesFromZone(IN SYSTEM_PHYSICAL_M
     if ((SystemPhysicalMemoryZoneLow != MemoryZone) && (SystemPhysicalMemoryZoneHigh != MemoryZone))
     {
         LOG_ERROR(u"AllocatePagesFromZone: unknown zone %u", (UINT64)MemoryZone);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == PhysicalAddress)
+    {
+        LOG_ERROR(u"AllocatePagesFromZone: physical address output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (0 != *PhysicalAddress)
+    {
+        LOG_ERROR(u"AllocatePagesFromZone: physical address output is not 0 on entry: %x", *PhysicalAddress);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((0 == PageCount) || (PageCount > (1ULL << (SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1))))
+    {
+        LOG_ERROR(u"AllocatePagesFromZone: page count %u is 0 or more than the largest block of %u pages", PageCount, 1ULL << (SYSTEM_PHYSICAL_MEMORY_HIGHEST_ORDER - 1));
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

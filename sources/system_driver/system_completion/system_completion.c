@@ -131,6 +131,13 @@ STATUS API SystemCompletionCreate(OUT SYSTEM_COMPLETION **Completion, OUT UINT64
         goto Cleanup;
     }
 
+    if (NULL_PTR == Owner)
+    {
+        LOG_ERROR(u"Create: owner is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     MemorySet(&OwnerContext, 0, sizeof(OwnerContext));
     Status = SystemDriverInstanceGetInformation(Owner, &OwnerContext, NULL_PTR, NULL_PTR, NULL_PTR);
     if (E_OK != Status)
@@ -173,6 +180,13 @@ STATUS API SystemCompletionPost(IN CONST DRIVER_CONTEXT *Poster, IN UINT64 Tag, 
     {
         LOG_ERROR(u"Post: not initialized");
         Status = E_NOT_SUPPORTED;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Poster)
+    {
+        LOG_ERROR(u"Post: context is NULL");
+        Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
 
@@ -226,6 +240,13 @@ STATUS API SystemCompletionWait(IN SYSTEM_COMPLETION *Completion, OUT STATUS *Re
     STATUS Status = E_OK;
     SYSTEM_DRIVER_INSTANCE *Owner = NULL_PTR;
     UINT64 Nanoseconds = 0;
+
+    if (NULL_PTR == Completion)
+    {
+        LOG_ERROR(u"Wait: completion is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemCompletionCheckCompletion(u"Wait", Completion);
     if (E_OK != Status)
@@ -287,6 +308,13 @@ STATUS API SystemCompletionRetire(IN OUT SYSTEM_COMPLETION **Completion)
     if (NULL_PTR == Completion)
     {
         LOG_ERROR(u"Retire: completion pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == *Completion)
+    {
+        LOG_ERROR(u"Retire: completion is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

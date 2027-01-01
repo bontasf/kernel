@@ -181,6 +181,13 @@ static STATUS API SystemDriverServicesMemoryAllocate(IN CONST DRIVER_CONTEXT *Co
     STATUS Status = E_OK;
     SYSTEM_HEAP *InstanceHeap = NULL_PTR;
 
+    if (NULL_PTR == Context)
+    {
+        LOG_ERROR(u"MemoryAllocate: context is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemDriverServicesGetHeap(u"MemoryAllocate", Context, &InstanceHeap);
     if (E_OK != Status)
     {
@@ -197,6 +204,13 @@ static STATUS API SystemDriverServicesMemoryFree(IN CONST DRIVER_CONTEXT *Contex
 {
     STATUS Status = E_OK;
     SYSTEM_HEAP *InstanceHeap = NULL_PTR;
+
+    if (NULL_PTR == Context)
+    {
+        LOG_ERROR(u"MemoryFree: context is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemDriverServicesGetHeap(u"MemoryFree", Context, &InstanceHeap);
     if (E_OK != Status)
@@ -404,6 +418,13 @@ static STATUS API SystemDriverServicesGetHeap(IN CONST CHAR16 *ServiceName, IN C
     if ((NULL_PTR == ServiceName) || (NULL_PTR == Heap))
     {
         LOG_ERROR(u"GetHeap: service name or heap output is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == Context)
+    {
+        LOG_ERROR(u"%s: context is NULL", ServiceName);
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }

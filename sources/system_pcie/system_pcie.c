@@ -448,6 +448,13 @@ STATUS API SystemPcieFunctionGetInformation(IN CONST SYSTEM_PCIE_FUNCTION *Funct
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"FunctionGetInformation: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPcieFunctionCheck(u"FunctionGetInformation", Function);
     if (E_OK != Status)
     {
@@ -470,6 +477,20 @@ Cleanup:
 STATUS API SystemPcieFunctionRead16(IN CONST SYSTEM_PCIE_FUNCTION *Function, OUT UINT16 *Value, IN UINT32 Offset)
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"Read16: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((Offset >= SYSTEM_PCIE_FUNCTION_BYTE_COUNT) || (0 != (Offset % sizeof(UINT16))))
+    {
+        LOG_ERROR(u"Read16: offset %x is outside or not aligned to %u bytes", (UINT64)Offset, (UINT64)sizeof(UINT16));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPcieFunctionCheckAccess(u"Read16", Function, Offset, sizeof(UINT16));
     if (E_OK != Status)
@@ -494,6 +515,20 @@ STATUS API SystemPcieFunctionRead32(IN CONST SYSTEM_PCIE_FUNCTION *Function, OUT
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"Read32: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((Offset >= SYSTEM_PCIE_FUNCTION_BYTE_COUNT) || (0 != (Offset % sizeof(UINT32))))
+    {
+        LOG_ERROR(u"Read32: offset %x is outside or not aligned to %u bytes", (UINT64)Offset, (UINT64)sizeof(UINT32));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPcieFunctionCheckAccess(u"Read32", Function, Offset, sizeof(UINT32));
     if (E_OK != Status)
     {
@@ -517,6 +552,20 @@ STATUS API SystemPcieFunctionWrite16(IN SYSTEM_PCIE_FUNCTION *Function, IN UINT1
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"Write16: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((Offset >= SYSTEM_PCIE_FUNCTION_BYTE_COUNT) || (0 != (Offset % sizeof(UINT16))))
+    {
+        LOG_ERROR(u"Write16: offset %x is outside or not aligned to %u bytes", (UINT64)Offset, (UINT64)sizeof(UINT16));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPcieFunctionCheckAccess(u"Write16", Function, Offset, sizeof(UINT16));
     if (E_OK != Status)
     {
@@ -532,6 +581,20 @@ Cleanup:
 STATUS API SystemPcieFunctionWrite32(IN SYSTEM_PCIE_FUNCTION *Function, IN UINT32 Value, IN UINT32 Offset)
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"Write32: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if ((Offset >= SYSTEM_PCIE_FUNCTION_BYTE_COUNT) || (0 != (Offset % sizeof(UINT32))))
+    {
+        LOG_ERROR(u"Write32: offset %x is outside or not aligned to %u bytes", (UINT64)Offset, (UINT64)sizeof(UINT32));
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPcieFunctionCheckAccess(u"Write32", Function, Offset, sizeof(UINT32));
     if (E_OK != Status)
@@ -550,6 +613,13 @@ STATUS API SystemPcieFunctionSetCommand(IN SYSTEM_PCIE_FUNCTION *Function, IN UI
     STATUS Status = E_OK;
     UINT16 Command = 0;
     UINT16 ReadBack = 0;
+
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"FunctionSetCommand: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPcieFunctionCheck(u"FunctionSetCommand", Function);
     if (E_OK != Status)
@@ -643,6 +713,13 @@ static STATUS API SystemPcieFunctionCheckAccess
 )
 {
     STATUS Status = E_OK;
+
+    if ((NULL_PTR == FunctionName) || (NULL_PTR == Function))
+    {
+        LOG_ERROR(u"FunctionCheckAccess: function name %x or function %x is NULL", (UINT64)FunctionName, (UINT64)Function);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPcieFunctionCheck(FunctionName, Function);
     if (E_OK != Status)
@@ -814,6 +891,13 @@ static STATUS API SystemPcieReadInformation(IN OUT SYSTEM_PCIE_FUNCTION *Functio
     UINT32 ClassSubclassProgrammingInterfaceRegister = 0;
     UINT16 HeaderType = 0;
 
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"ReadInformation: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemPcieFunctionCheck(u"ReadInformation", Function);
     if (E_OK != Status)
     {
@@ -870,6 +954,13 @@ static STATUS API SystemPcieFindCapability(IN CONST SYSTEM_PCIE_FUNCTION *Functi
     UINT16 CurrentOffset = 0;
     UINT16 CurrentEntry = 0;
     UINT64 EntryCount = 0;
+
+    if (NULL_PTR == Function)
+    {
+        LOG_ERROR(u"FindCapability: function is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemPcieFunctionCheck(u"FindCapability", Function);
     if (E_OK != Status)

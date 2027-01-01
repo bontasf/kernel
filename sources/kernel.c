@@ -54,6 +54,7 @@
 #include "system_storage_manager.h"
 #include "system_partition.h"
 #include "system_volume.h"
+#include "system_object.h"
 #include "system_file_system.h"
 #include "uart.h"
 #include "exception_handler.h"
@@ -411,6 +412,11 @@ STATUS API HigherHafKernelEntry(VOID)
     }
 
     if (E_OK != SystemVolumeInit())
+    {
+        while(1);
+    }
+
+    if (E_OK != SystemObjectInit())
     {
         while(1);
     }

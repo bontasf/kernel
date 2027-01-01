@@ -267,6 +267,13 @@ STATUS API SystemVirtualRangeRegionDestroy(IN OUT SYSTEM_VIRTUAL_RANGE_REGION **
         goto Cleanup;
     }
 
+    if (NULL_PTR == *Region)
+    {
+        LOG_ERROR(u"RegionDestroy: region is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemVirtualRangeCheckRegion(u"RegionDestroy", *Region);
     if (E_OK != Status)
     {
@@ -335,6 +342,13 @@ STATUS API SystemVirtualRangeAllocate
     SYSTEM_VIRTUAL_RANGE *FoundRange = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE *LiveRange = NULL_PTR;
 
+    if (NULL_PTR == Region)
+    {
+        LOG_ERROR(u"Allocate: region is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemVirtualRangeCheckRegion(u"Allocate", Region);
     if (E_OK != Status)
     {
@@ -384,6 +398,13 @@ STATUS API SystemVirtualRangeFree(IN SYSTEM_VIRTUAL_RANGE_REGION *Region, IN OUT
 {
     STATUS Status = E_OK;
     SYSTEM_VIRTUAL_RANGE *FoundRange = NULL_PTR;
+
+    if (NULL_PTR == Region)
+    {
+        LOG_ERROR(u"Free: region is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualRangeCheckRegion(u"Free", Region);
     if (E_OK != Status)
@@ -442,6 +463,13 @@ STATUS API SystemVirtualRangeGetPageCount
     STATUS Status = E_OK;
     SYSTEM_VIRTUAL_RANGE *FoundRange = NULL_PTR;
 
+    if (NULL_PTR == Region)
+    {
+        LOG_ERROR(u"GetPageCount: region is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemVirtualRangeCheckRegion(u"GetPageCount", Region);
     if (E_OK != Status)
     {
@@ -491,6 +519,13 @@ STATUS API SystemVirtualRangeFindContaining
     SYSTEM_VIRTUAL_RANGE *FoundRange = NULL_PTR;
     VIRTUAL_ADDRESS CurrentStartAddress = 0;
     UINT64 CurrentPageCount = 0;
+
+    if (NULL_PTR == Region)
+    {
+        LOG_ERROR(u"FindContaining: region is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualRangeCheckRegion(u"FindContaining", Region);
     if (E_OK != Status)
@@ -565,6 +600,13 @@ STATUS API SystemVirtualRangeFindNextLive
     STATUS Status = E_OK;
     SYSTEM_VIRTUAL_RANGE *CurrentRange = NULL_PTR;
     SYSTEM_VIRTUAL_RANGE *FoundRange = NULL_PTR;
+
+    if (NULL_PTR == Region)
+    {
+        LOG_ERROR(u"FindNextLive: region is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemVirtualRangeCheckRegion(u"FindNextLive", Region);
     if (E_OK != Status)

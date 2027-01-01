@@ -305,6 +305,13 @@ STATUS API SystemSlabArenaDestroy(IN OUT SYSTEM_SLAB_ARENA **Arena)
         goto Cleanup;
     }
 
+    if (NULL_PTR == *Arena)
+    {
+        LOG_ERROR(u"ArenaDestroy: arena is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemSlabCheckArena(u"ArenaDestroy", *Arena);
     if (E_OK != Status)
     {
@@ -399,6 +406,13 @@ STATUS API SystemSlabCacheCreate
         goto Cleanup;
     }
 
+    if (NULL_PTR == Arena)
+    {
+        LOG_ERROR(u"CacheCreate: arena is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemSlabCheckArena(u"CacheCreate", Arena);
     if (E_OK != Status)
     {
@@ -460,6 +474,13 @@ STATUS API SystemSlabCacheDestroy(IN OUT SYSTEM_SLAB_CACHE **Cache)
     if (NULL_PTR == Cache)
     {
         LOG_ERROR(u"CacheDestroy: cache pointer is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    if (NULL_PTR == *Cache)
+    {
+        LOG_ERROR(u"CacheDestroy: cache is NULL");
         Status = E_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -570,6 +591,13 @@ STATUS API SystemSlabAllocate(IN SYSTEM_SLAB_CACHE *Cache, OUT VOID **Object)
 {
     STATUS Status = E_OK;
 
+    if (NULL_PTR == Cache)
+    {
+        LOG_ERROR(u"Allocate: cache is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemSlabCheckCache(u"Allocate", Cache);
     if (E_OK != Status)
     {
@@ -602,6 +630,13 @@ STATUS API SystemSlabCheckObject(IN SYSTEM_SLAB_CACHE *Cache, IN CONST VOID *Obj
     SYSTEM_SLAB *Slab = NULL_PTR;
     UINT64 Index = 0;
 
+    if (NULL_PTR == Cache)
+    {
+        LOG_ERROR(u"CheckObject: cache is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     Status = SystemSlabCheckCache(u"CheckObject", Cache);
     if (E_OK != Status)
     {
@@ -624,6 +659,13 @@ Cleanup:
 STATUS API SystemSlabFree(IN SYSTEM_SLAB_CACHE *Cache, IN OUT VOID **Object)
 {
     STATUS Status = E_OK;
+
+    if (NULL_PTR == Cache)
+    {
+        LOG_ERROR(u"Free: cache is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemSlabCheckCache(u"Free", Cache);
     if (E_OK != Status)
@@ -655,6 +697,13 @@ STATUS API SystemSlabFindCache(IN SYSTEM_SLAB_ARENA *Arena, IN CONST VOID *Objec
 {
     STATUS Status = E_OK;
     SYSTEM_SLAB *Slab = NULL_PTR;
+
+    if (NULL_PTR == Arena)
+    {
+        LOG_ERROR(u"FindCache: arena is NULL");
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
 
     Status = SystemSlabCheckArena(u"FindCache", Arena);
     if (E_OK != Status)

@@ -66,6 +66,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_storage_manager \
 			   -Isources/system_partition \
 			   -Isources/system_volume \
+			   -Isources/system_object \
 			   -Isources/system_file_system \
                -I../bootloader/sources \
 			   -I../platform \
@@ -111,6 +112,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_storage_manager/system_storage_manager.c \
 		  sources/system_partition/system_partition.c \
 		  sources/system_volume/system_volume.c \
+		  sources/system_object/system_object.c \
 		  sources/system_file_system/system_file_system.c \
 		  sources/local_apic/local_apic.c \
 		  sources/io_apic/io_apic.c \
