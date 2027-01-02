@@ -27,6 +27,7 @@
 #include "platform_types.h"
 #include "storage/file_system.h"
 #include "system_volume.h"
+#include "system_object.h"
 
 /***************************************************************************************************
  *  PUBLIC FUNCTIONS
@@ -39,5 +40,17 @@ STATUS API SystemFileSystemStart(VOID);
 
 /* E_NOT_SUPPORTED when no driver knows the volume, E_CORRUPT when one does but the volume is damaged */
 STATUS API SystemFileSystemProbe(OUT CONST FILE_SYSTEM **Driver, IN CONST SYSTEM_VOLUME *Volume);
+
+/* The slot that serves a volume. E_NOT_FOUND when the volume has no file system */
+STATUS API SystemFileSystemFindSlot(OUT UINT16 *SlotIndex, IN CONST SYSTEM_VOLUME *Volume);
+
+/* Every success needs one SystemFileSystemClose. E_NOT_FOUND: no such file */
+STATUS API SystemFileSystemOpen(OUT OBJECT_ID *Object, OUT FILE_SYSTEM_OBJECT_INFORMATION *Information, IN UINT16 SlotIndex, IN CONST FILE_SYSTEM_PATH *Path);
+
+/* Fewer bytes than asked only at the end of the file, 0 behind it. E_OBJECT_STALE: the file is closed or its driver was replaced */
+STATUS API SystemFileSystemRead(OUT VOID *Destination, OUT UINT64 *ByteCountDone, IN CONST OBJECT_ID *Object, IN UINT64 Offset, IN UINT64 ByteCount);
+
+/* Once closing has begun the object is gone, even when the driver reports a failure */
+STATUS API SystemFileSystemClose(IN CONST OBJECT_ID *Object);
 
 #endif /* _SYSTEM_FILE_SYSTEM_H_ */

@@ -68,6 +68,7 @@ INCLUDE_DIRS = -Isources/kernel_arguments \
 			   -Isources/system_volume \
 			   -Isources/system_object \
 			   -Isources/system_file_system \
+			   -Isources/system_virtual_file_system \
                -I../bootloader/sources \
 			   -I../platform \
 			   -I../driver_interface \
@@ -114,6 +115,7 @@ SOURCES = sources/kernel.c \
 		  sources/system_volume/system_volume.c \
 		  sources/system_object/system_object.c \
 		  sources/system_file_system/system_file_system.c \
+		  sources/system_virtual_file_system/system_virtual_file_system.c \
 		  sources/local_apic/local_apic.c \
 		  sources/io_apic/io_apic.c \
 		  sources/uart/uart.c \

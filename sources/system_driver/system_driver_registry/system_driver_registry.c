@@ -459,6 +459,24 @@ static STATUS API SystemDriverRegistryCheckFileSystem(IN CONST FILE_SYSTEM *Driv
         goto Cleanup;
     }
 
+    Status = SystemDriverRegistryCheckEntryPoint(u"Open", (VIRTUAL_ADDRESS)Driver->Operations.Open, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"Close", (VIRTUAL_ADDRESS)Driver->Operations.Close, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
+    Status = SystemDriverRegistryCheckEntryPoint(u"Read", (VIRTUAL_ADDRESS)Driver->Operations.Read, TRUE);
+    if (E_OK != Status)
+    {
+        goto Cleanup;
+    }
+
 Cleanup:
     return Status;
 }

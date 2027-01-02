@@ -56,6 +56,7 @@
 #include "system_volume.h"
 #include "system_object.h"
 #include "system_file_system.h"
+#include "system_virtual_file_system.h"
 #include "uart.h"
 #include "exception_handler.h"
 #include "system_paging.h"
@@ -66,6 +67,14 @@
 /* The first sector of a FAT32 volume holds "FAT32   " here */
 #define KERNEL_VOLUME_TEXT_OFFSET (82)
 #define KERNEL_VOLUME_TEXT_LENGTH (8)
+
+/* image_creator puts the kernel here. The length is without the NUL */
+#define KERNEL_FILE_PATH u"/BONTAOS/KERNEL.BIN"
+#define KERNEL_FILE_PATH_LENGTH ((sizeof(KERNEL_FILE_PATH) / sizeof(CHAR16)) - 1)
+#define KERNEL_FILE_PIECE_BYTE_COUNT (65536)
+
+#define KERNEL_CHECKSUM_POLYNOMIAL (0xEDB88320)
+#define KERNEL_BITS_PER_BYTE (8)
 
 extern const CHAR16 KEY_LAYOUY_MAP[NUMBER_OF_SYSTEM_KEY_CODES];
 
@@ -255,6 +264,121 @@ Cleanup:
             if (E_OK == Status)
             {
                 Status = FreeStatus;
+            }
+        }
+    }
+
+    return Status;
+}
+
+/* CRC-32 as in zlib; start with 0 */
+static STATUS API KernelChecksumAdd(IN OUT UINT32 *Checksum, IN CONST UINT8 *Bytes, IN UINT64 ByteCount)
+{
+    STATUS Status = E_OK;
+    UINT32 Value = 0;
+
+    if ((NULL_PTR == Checksum) || (NULL_PTR == Bytes))
+    {
+        LOG_ERROR(u"ChecksumAdd: checksum %x or bytes %x is NULL", (UINT64)Checksum, (UINT64)Bytes);
+        Status = E_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    Value = ~(*Checksum);
+    for (UINT64 ByteIndex = 0; ByteIndex < ByteCount; ByteIndex ++)
+    {
+        Value = Value ^ Bytes[ByteIndex];
+        for (UINT64 BitIndex = 0; BitIndex < KERNEL_BITS_PER_BYTE; BitIndex ++)
+        {
+            if (0 != (Value & 1))
+            {
+                Value = (Value >> 1) ^ KERNEL_CHECKSUM_POLYNOMIAL;
+            }
+            else
+            {
+                Value = Value >> 1;
+            }
+        }
+    }
+
+    *Checksum = ~Value;
+
+Cleanup:
+    return Status;
+}
+
+/* Reads a whole file by its path and shows its checksum */
+static STATUS API KernelPrintFile(VOID)
+{
+    STATUS Status = E_OK;
+    STATUS CleanupStatus = E_OK;
+    FILE_SYSTEM_PATH Path = {KERNEL_FILE_PATH, KERNEL_FILE_PATH_LENGTH};
+    FILE_SYSTEM_OBJECT_INFORMATION Information;
+    OBJECT_ID Object;
+    UINT8 *Buffer = NULL_PTR;
+    UINT64 Offset = 0;
+    UINT64 ByteCountDone = 0;
+    UINT32 Checksum = 0;
+    BOOLEAN IsOpen = FALSE;
+    BOOLEAN IsEnd = FALSE;
+
+    Status = SystemVirtualFileSystemOpen(&Object, &Information, &Path);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintFile: opening %s failed with status %x", KERNEL_FILE_PATH, Status);
+        goto Cleanup;
+    }
+
+    IsOpen = TRUE;
+    Status = SystemHeapAllocate((VOID **)&Buffer, KERNEL_FILE_PIECE_BYTE_COUNT);
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintFile: no memory for %u bytes, status %x", (UINT64)KERNEL_FILE_PIECE_BYTE_COUNT, Status);
+        goto Cleanup;
+    }
+
+    while ((E_OK == Status) && (FALSE == IsEnd))
+    {
+        Status = SystemFileSystemRead(Buffer, &ByteCountDone, &Object, Offset, KERNEL_FILE_PIECE_BYTE_COUNT);
+        if (E_OK == Status)
+        {
+            Status = KernelChecksumAdd(&Checksum, Buffer, ByteCountDone);
+            Offset = Offset + ByteCountDone;
+            IsEnd = (0 == ByteCountDone);
+        }
+    }
+
+    if (E_OK != Status)
+    {
+        LOG_ERROR(u"PrintFile: reading %s at %u failed with status %x", KERNEL_FILE_PATH, Offset, Status);
+        goto Cleanup;
+    }
+
+    LOG_INFO(u"%s: %u bytes, read %u, checksum %x", KERNEL_FILE_PATH, Information.ByteCount, Offset, (UINT64)Checksum);
+
+Cleanup:
+    if (NULL_PTR != Buffer)
+    {
+        CleanupStatus = SystemHeapFree((VOID **)&Buffer);
+        if (E_OK != CleanupStatus)
+        {
+            LOG_ERROR(u"PrintFile: freeing the buffer failed with status %x", CleanupStatus);
+            if (E_OK == Status)
+            {
+                Status = CleanupStatus;
+            }
+        }
+    }
+
+    if (TRUE == IsOpen)
+    {
+        CleanupStatus = SystemFileSystemClose(&Object);
+        if (E_OK != CleanupStatus)
+        {
+            LOG_ERROR(u"PrintFile: closing %s failed with status %x", KERNEL_FILE_PATH, CleanupStatus);
+            if (E_OK == Status)
+            {
+                Status = CleanupStatus;
             }
         }
     }
@@ -476,9 +600,19 @@ STATUS API HigherHafKernelEntry(VOID)
         LOG_ERROR(u"Not every file system started, files are missing");
     }
 
+    if (E_OK != SystemVirtualFileSystemStart())
+    {
+        LOG_ERROR(u"No root, files cannot be opened by their path");
+    }
+
     if (E_OK != KernelPrintVolumeText())
     {
         LOG_ERROR(u"Reading from the first volume failed");
+    }
+
+    if (E_OK != KernelPrintFile())
+    {
+        LOG_ERROR(u"Reading a file failed");
     }
 
     if (E_OK != SystemDeviceMemoryMap(&LocalApicAddress, SystemConfigurationTable.LocalApicBaseAddress, SYSTEM_MEMORY_PAGE_SIZE, MemoryCacheUncacheable))

@@ -51,6 +51,9 @@ typedef enum _SYSTEM_DRIVER_VERB
     SystemDriverVerbPartitionFindEntries,
     SystemDriverVerbPartitionCheckEntries,
     SystemDriverVerbPartitionGetPartition,
+    SystemDriverVerbFileSystemOpen,
+    SystemDriverVerbFileSystemClose,
+    SystemDriverVerbFileSystemRead,
     SystemDriverVerbCount
 } SYSTEM_DRIVER_VERB;
 
